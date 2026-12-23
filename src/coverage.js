@@ -52,12 +52,13 @@
       const w=fullTiming.window_width_s;
       return at(intervals[1],w)-at(intervals[0],w);
     }
-    function detail(i) {
+    function detail(i,includeIndices=false) {
       bounds(i,timing);
       const [start,end]=intervals;
       const left=at(start,duration),right=at(end,duration);
       return {
         row:Math.floor(i/cols),col:i%cols,start,end,
+        ...(includeIndices ? {left,right} : {}),
         before:left ? time[left-1] : null,after:right<time.length ? time[right] : null,
         outside:cut(end,duration)<=time[0] || cut(start,duration)>time[time.length-1],
         widerCount:counts[i]===0 ? widerCount(i) : 0

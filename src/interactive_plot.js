@@ -37,9 +37,15 @@
     }
 
     setRegionDrawMode(enabled) {
+      if (!enabled && this.drag?.type==="region") {
+        try { this.canvas.releasePointerCapture(this.drag.pointerId); } catch {}
+        this.drag=null;
+      }
       this.regionDrawMode = Boolean(enabled);
       this.temporaryRegion = null;
       this.canvas.classList.toggle("region-draw-mode", this.regionDrawMode);
+      this.canvas.style.cursor=enabled ? "crosshair" : "grab";
+      this.options.onDrawing?.(this.regionDrawMode);
       this.draw();
     }
 
@@ -47,6 +53,12 @@
       this.view = null;
       this.draw();
       this._notifyView();
+    }
+
+    fitY() {
+      const current=this.resolvedView();
+      if (!current) return;
+      this.setView(api.plotting.fitVisibleY(this.timeS,this.series,current.xMin,current.xMax));
     }
 
     fullX() {
@@ -189,7 +201,7 @@
 
       if (this.regionDrawMode) {
         const start = api.plotting.pixelToX(position.x, viewport);
-        this.drag = { type: "region", start };
+        this.drag = { type: "region", start, pointerId:event.pointerId };
         this.temporaryRegion = { start_s: start, end_s: start, color: "rgba(245,158,11,.22)" };
         this.canvas.setPointerCapture(event.pointerId);
         event.preventDefault();
@@ -262,7 +274,7 @@
         const region = this.temporaryRegion;
         this.temporaryRegion = null;
         this.setRegionDrawMode(false);
-        if (region && region.end_s - region.start_s > 0 && typeof this.options.onRegionCreate === "function") {
+        if (event.type!=="pointercancel" && region && region.end_s - region.start_s > 0 && typeof this.options.onRegionCreate === "function") {
           this.options.onRegionCreate(region.start_s, region.end_s);
         }
       }
@@ -321,10 +333,12 @@
 
     draw(){
       if(!this.values||!this.rows||!this.cols){api.plotting.clearCanvas(this.canvas);return null;}
-      return api.plotting.drawHeatmap(
+      const viewport=api.plotting.drawHeatmap(
         this.canvas,this.values,this.rows,this.cols,
         Object.assign({},this.config,{view:this.view}),
       );
+      this.options.onDraw?.(viewport);
+      return viewport;
     }
 
     _viewport(){
@@ -403,6 +417,15 @@
       this.draw();this._notify();
     }
 
+    cellAt(event){
+      const pos=this._position(event), view=this._viewport();
+      if(!view || !this._inside(pos,view))return null;
+      const point=api.plotting.mapPixelToData(pos.x,pos.y,view);
+      const row=Math.min(this.rows-1,Math.floor(point.y));
+      const col=Math.min(this.cols-1,Math.floor(point.x));
+      return {row:this.config.flipY?this.rows-1-row:row,col};
+    }
+
     _pointerUp(event){
       if(!this.drag)return;
       const down=this.drag.position;
@@ -410,12 +433,9 @@
       try{this.canvas.releasePointerCapture(event.pointerId);}catch(_){}
       this.canvas.style.cursor="grab";
       if(event.type==="pointerup" && this.options.onCellClick){
-        const pos=this._position(event), view=this._viewport();
-        if(!view || !this._inside(pos,view) || Math.hypot(pos.x-down.x,pos.y-down.y)>3)return;
-        const point=api.plotting.mapPixelToData(pos.x,pos.y,view);
-        const row=Math.min(this.rows-1,Math.floor(point.y));
-        const col=Math.min(this.cols-1,Math.floor(point.x));
-        this.options.onCellClick(this.config.flipY?this.rows-1-row:row,col);
+        const pos=this._position(event),cell=this.cellAt(event);
+        if(!cell || Math.hypot(pos.x-down.x,pos.y-down.y)>3)return;
+        this.options.onCellClick(cell.row,cell.col);
       }
     }
 

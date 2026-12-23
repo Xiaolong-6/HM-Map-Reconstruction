@@ -5,7 +5,7 @@
   const field = name => byId("line-" + name);
   const read = name => field(name).valueAsNumber;
   const write = (name, value) => { field(name).value = value ?? ""; };
-  const percent = (count, total) => (100*count/total).toFixed(1) + "%";
+  const percent = (count, total) => api.inspection.percent(count,total);
   const isLine = () => byId("reconstruction-method").value === "continuous_line";
   const rows = () => byId("map-rows").valueAsNumber;
   const index = () => Math.min(rows()-1, Math.max(0, Math.trunc(read("index")||1)-1));
@@ -181,13 +181,13 @@
     function advice() {
       const p=state.reconstructionParams;
       if (!field("advisor").open || !isLine() || !p || state.reconstruction?.method!=="continuous_line") return;
-      const sizes=Array.from(new Set([0.5,0.8,1,1.25].map(f=>Math.max(1,Math.round(p.cols*f)))))
+      const sizes=Array.from(new Set([0.5,2/3,0.8,1,1.25].map(f=>Math.max(1,Math.round(p.cols*f)))))
         .filter(c=>c*p.rows<=api.reconstruction.MAX_RECONSTRUCTION_PIXELS);
       const list=api.continuous.advise(state.prepared.time_s,p,sizes);
       field("advice").innerHTML=list.map(a=>
         '<tr><td><button class="text-button" type="button" data-cols="'+a.cols+'" '+
         (a.cols===p.cols?'disabled':'')+'>'+a.cols+'</button></td><td>'+a.mean_count.toFixed(2)+
-        '</td><td>'+percent(a.empty,a.total)+'</td><td>'+percent(a.single,a.total)+'</td></tr>').join("");
+        '</td><td>'+a.empty+" ("+percent(a.empty,a.total)+")"+'</td><td>'+percent(a.single,a.total)+'</td></tr>').join("");
     }
 
     function render() {
@@ -278,7 +278,8 @@
       });
       sync();
     }
-    return {bind,params,selectRow,reset,sync,recommend,render,traceConfig,moveMarker};
+    return {bind,params,selectRow,reset,sync,recommend,render,traceConfig,moveMarker,
+      snapshotOffsets:()=>offsets.slice(), restoreOffsets:values=>{ offsets=values.slice(); }};
   }
   api.lineControls=Object.freeze({create,isLine});
 })(window);

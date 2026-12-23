@@ -267,8 +267,8 @@
       for(let i=0;i<values.length;i+=1) if(Number.isFinite(values[i])) values[i]/=config.normalization_reference;
     }
 
+    let excluded=0;
     if(config.value_scale==="log10") {
-      let excluded=0;
       for(let i=0;i<values.length;i+=1) {
         if(Number.isFinite(values[i])) {
           if(values[i]>0) values[i]=Math.log10(values[i]);
@@ -279,7 +279,7 @@
     }
 
     return Object.freeze({
-      values, baseline_used:config.baseline_mode==="none"?null:baseline,
+      values, log_excluded:excluded, baseline_used:config.baseline_mode==="none"?null:baseline,
       warnings:Object.freeze(warnings), value_label:processingLabel(signalName||"Signal",config,dimensionlessBeforeLog),
       is_dimensionless:dimensionlessBeforeLog||config.value_scale==="log10", config
     });
