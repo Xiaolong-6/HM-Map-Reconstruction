@@ -471,7 +471,7 @@
       byId("step-advisor").open=false;
     }
     refresh();
-    return {refresh,viewChanged,reset,selectRow};
+    return {refresh,viewChanged,reset,selectRow,checkpoint:()=>record(null)};
   }
 
   api.registrationTools=Object.freeze({create,basicTiming,editBasic,compareWindows,overviewRange});

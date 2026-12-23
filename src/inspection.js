@@ -119,12 +119,13 @@
     ctx.restore();
   }
 
-  function hover(canvas,controller,state,unit,analysis,getPreview) {
+  function hover(canvas,controller,state,unit,analysis,getPreview,getTrial) {
     const tip=document.getElementById("pixel-tip");
     const hide=()=>{ tip.hidden=true; };
     for(const name of ["pointerleave","pointerdown","wheel","pointercancel"]) canvas.addEventListener(name,hide);
     canvas.addEventListener("pointermove",e=>{
-      const m=state.reconstruction;
+      const trial=getTrial?.();
+      const m=trial || state.reconstruction;
       if(e.buttons || !m || (analysis && !state.processed)) return hide();
       const p=controller.cellAt(e);
       if(!p) return hide();
@@ -138,7 +139,7 @@
         if (Number.isFinite(estimate)) label+=" · estimate "+f(estimate);
       }
       tip.textContent="Row "+(p.row+1)+"   Column "+(p.col+1)+"\n"+
-        (analysis?"Processed":display.label)+"  "+(Number.isFinite(value)?f(value):"No data")+
+        (analysis?"Processed":trial?"Timing preview":display.label)+"  "+(Number.isFinite(value)?f(value):"No data")+
         "\nSamples  "+count+"\n"+label;
       tip.hidden=false;
       tip.style.left=Math.max(6,Math.min(innerWidth-tip.offsetWidth-6,e.clientX+15))+"px";

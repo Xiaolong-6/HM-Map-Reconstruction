@@ -751,6 +751,27 @@ const detail = 'document.getElementById("gap-detail").textContent';
 if (!(await evaluate(detail)).includes("Row 1 · Col 2 · [100.025 s, 100.05 s) · No timestamp in this window. Previous 100 s · Next 100.05 s.")) {
   throw new Error("Missing pixel bracket did not match the recorded samples.");
 }
+// A 5 ms translation admits 100.05 s to this 25 ms window without
+// inserting a reading or changing the committed map.
+const frozenLine = JSON.stringify(await evaluate(lineState));
+const applied = '!document.getElementById("px-apply").disabled';
+await setValue("px-ms",5);
+await waitFor(applied+' && document.getElementById("px-trial-count").textContent==="1"', "continuous timing preview");
+if (JSON.stringify(await evaluate(lineState))!==frozenLine ||
+    !await evaluate('document.getElementById("px-count").textContent==="0" && document.querySelector("#stage-3 .control-panel").inert')) {
+  throw new Error("A proposed shift leaked into the measured reconstruction.");
+}
+await layoutContract(3);
+await screenshot("05-timing-preview");
+await click("px-discard");
+await setValue("px-slider",20);
+await waitFor(applied, "second timing preview");
+await click("px-apply");
+await waitFor('window.MapReconstructionWeb.appState.reconstructionParams.start_s===100.005 && document.getElementById("px-count").textContent==="1"', "apply time shift at pinned pixel");
+await click("registration-undo");
+await waitFor('window.MapReconstructionWeb.appState.reconstructionParams.start_s===100', "undo shifted continuous registration");
+if(JSON.stringify(await evaluate(lineState))!==frozenLine)throw new Error("Undo left a changed registration.");
+await click("inspect-gaps");
 await click("gap-next");
 if (!(await evaluate(detail)).includes("Row 1 · Col 4")) throw new Error("Gap navigation failed.");
 await click("gap-row");
@@ -829,6 +850,25 @@ await waitFor('!document.getElementById("pixel-tip").hidden && document.getEleme
 await dragBetween(measuredPoint,measuredPoint);
 await waitFor(detail+'.includes("Row 1 · Col 2") && '+detail+'.includes("Median") && '+detail+'.includes("Std 0")',
   "one-sample statistics and trace");
+await command("Input.dispatchKeyEvent",{type:"keyDown",key:"ArrowRight",code:"ArrowRight"});
+await command("Input.dispatchKeyEvent",{type:"keyUp",key:"ArrowRight",code:"ArrowRight"});
+await waitFor(detail+'.includes("Row 1 · Col 3")', "keyboard pixel selection");
+const originalStep = JSON.stringify(await evaluate(lineState));
+await setValue("px-ms",5);
+await waitFor(applied,"step preview");
+await click("px-apply");
+await waitFor('document.getElementById("row-a").valueAsNumber===1.005 && document.getElementById("row-b").valueAsNumber===11.005',
+  "shift both step anchors");
+await command("Input.dispatchKeyEvent",{type:"keyDown",key:"z",code:"KeyZ",modifiers:2});
+await command("Input.dispatchKeyEvent",{type:"keyUp",key:"z",code:"KeyZ"});
+await waitFor('window.MapReconstructionWeb.appState.reconstructionParams.row_a_s===1', "undo the anchor pair");
+if(JSON.stringify(await evaluate(lineState))!==originalStep)throw new Error("Step undo failed.");
+await click("open-inspector");
+await setValue("px-ms",500);
+await waitFor('document.getElementById("px-apply").disabled && document.getElementById("px-note").textContent.includes("within")', "invalid time shift");
+await click("px-discard");
+await click("px-trace-mode");
+await waitFor('document.getElementById("registration-trace-canvas").clientHeight>100', "return to full trace tools");
 await click("inspect-gaps");
 await click("step-advanced");
 await click("step-basic");
@@ -874,6 +914,16 @@ for(const mode of ["horizontal","vertical"]) {
 }
 await activateTool("compare");
 await waitFor('document.querySelector(".at-comparing")!==null',"before / after view");
+await click("at-lock");
+await waitFor('document.getElementById("at-results").textContent.includes("Before") && document.getElementById("at-results").textContent.includes("After")', "linked pixel comparison");
+await click("at-scale");
+await waitFor('document.getElementById("at-scale").getAttribute("aria-pressed")==="true"', "use the same display scale");
+await setValue("theme-select","dark","change");
+await screenshot("06-linked-analysis");
+await click("at-trace");
+await waitFor('window.MapReconstructionWeb.appState.activeStage===3 && !document.getElementById("pixel-inspector").hidden', "trace the pinned selection");
+await click("continue-analysis");
+await setValue("theme-select","light","change");
 await click("at-reset");
 await evaluate('document.querySelector("#stage-4 .compact-details summary").click()');
 await click("export-figure-button");
@@ -903,5 +953,7 @@ console.log(JSON.stringify({
   continuousProjectRoundTrip: true,
   gapInspectionAndRecovery: true,
   pixelTraceRoiAndFigures: true,
+  timingPreviewAndUndo: true,
+  linkedMapComparison: true,
   screenshots: ["01-import-data","02-signal-preparation","03-reconstruction","04-map-analysis"],
 }, null, 2));
