@@ -40,6 +40,28 @@
     return lines.join("\n") + "\n";
   }
 
+  // Keep the map matrix compatible with numeric readers. A separate table
+  // records the exact accepted intervals in acquisition order, before display flips.
+  function lineTimingCsv(params, result) {
+    if (!result || result.method !== "continuous_line" || !params ||
+        result.rows !== params.rows || result.cols !== params.cols) {
+      throw new Error("Line timing export requires a matching continuous line reconstruction.");
+    }
+    const { row_starts_s, row_ends_s } = result.timing;
+    const lines = [
+      "row_index_0,start_s,end_exclusive_s,offset_s,gap_to_next_s,samples,empty_pixels,single_sample_pixels,max_gap_s",
+    ];
+    for (let r = 0; r < result.rows; r += 1) {
+      const gap = r + 1 < result.rows ? row_starts_s[r + 1] - row_ends_s[r] : "";
+      const qc = result.qc.rows[r];
+      let samples = 0;
+      for (let c = 0; c < result.cols; c += 1) samples += result.sample_counts[r * result.cols + c];
+      lines.push([r, row_starts_s[r], row_ends_s[r], params.offsets_s[r], gap, samples,
+        qc.empty, qc.single, qc.max_gap_s].join(","));
+    }
+    return lines.join("\n") + "\n";
+  }
+
   function preparedCsv(prepared, rawValues) {
     if (!prepared || !rawValues || prepared.time_s.length !== rawValues.length) {
       throw new Error("Prepared export requires matching raw and prepared arrays.");
@@ -97,7 +119,7 @@
 
   function processedMetadata(options) {
     const current = options || {};
-    return {
+    const metadata = {
       source_signal: current.signal,
       source_physical_unit: current.scientificUnit || "",
       raw_physical_unit: current.scientificUnit || "",
@@ -112,6 +134,23 @@
       dimensionless: Boolean(current.processed && current.processed.is_dimensionless),
       display_color_limits: current.displayColorLimits || null,
     };
+    if (current.method === "continuous_line") {
+      const p = current.params;
+      metadata.reconstruction = {
+        method: current.method,
+        ...p,
+        offsets_s: Array.from(p.offsets_s),
+        bin_s: p.active_s / p.cols,
+        pitch_x_mm: p.width_mm == null ? null : p.width_mm / p.cols,
+        pitch_y_mm: p.height_mm == null ? null : p.height_mm / p.rows,
+        position_model: "Uniform speed over each half-open active line interval",
+        coordinates: "Bin centers at (index + 0.5) × pitch in the unflipped matrix, zero-based indices",
+        flip_y_display: Boolean(current.flipY),
+        qc: current.result ? current.result.qc : null,
+        warnings: current.result ? Array.from(current.result.warnings || []) : [],
+      };
+    }
+    return metadata;
   }
 
   function median(values) {
@@ -188,6 +227,32 @@
     return lines;
   }
 
+  function lineRegistrationLines(params) {
+    const lines = [
+      "Registration",
+      "------------",
+      "Method: Continuous Line",
+      "Position model: Uniform speed within each active interval [start, end)",
+      "Nominal first start: " + params.start_s + " s",
+      "Nominal line period: " + params.period_s + " s",
+      "Active duration: " + params.active_s + " s",
+      "Nominal excluded time / line: " + formatGeneral(params.period_s - params.active_s, 12) + " s",
+      "Bin duration: " + formatGeneral(params.active_s / params.cols, 12) + " s",
+      "Drift correction: " + titleWords(params.drift_mode),
+      "Axis unit: " + params.axis_unit,
+    ];
+    if (params.width_mm != null) {
+      lines.push("Width: " + params.width_mm + " mm", "X pitch: " + formatGeneral(params.width_mm / params.cols) + " mm");
+    }
+    if (params.height_mm != null) {
+      lines.push("Height: " + params.height_mm + " mm", "Y pitch: " + formatGeneral(params.height_mm / params.rows) + " mm");
+    }
+    if (params.drift_mode !== "fixed" && params.offsets_s) {
+      lines.push("Line offsets in acquisition order (s): " + params.offsets_s.join(", "));
+    }
+    return lines;
+  }
+
   function parameterSummary(options) {
     const o = options || {};
     const source = o.source;
@@ -196,7 +261,8 @@
     const params = o.params || {};
     const preparation = o.preparation || {};
     const processing = o.processing || {};
-    const timing = result ? result.timing : null;
+    const continuous = o.method === "continuous_line";
+    const timing = result && !continuous ? result.timing : null;
     const sourceUnit = o.scientificUnit || "";
     const rows = Number(params.rows || 0), cols = Number(params.cols || 0);
     const geometry = rows && cols ? rows + " × " + cols : "—";
@@ -220,7 +286,7 @@
         }
       }
       valid = Math.round(100 * finiteCount / result.values.length) + " %";
-      medianSamples = formatGeneral(median(samples), 3);
+      medianSamples = formatGeneral(continuous && result.qc ? result.qc.median_count : median(samples), 3);
       warnings.push(...Array.from(result.warnings || []));
     }
     if (processed) warnings.push(...Array.from(processed.warnings || []));
@@ -231,7 +297,7 @@
         Number(source.timeS[source.timeS.length - 1]).toFixed(3) + " s"
       : "—";
 
-    const registration = [
+    const registration = continuous ? lineRegistrationLines(params) : [
       "Registration",
       "------------",
       "Method: " + (legacy ? "Dual Offset (Legacy)" : "Dual Offset — Phase Window"),
@@ -250,7 +316,7 @@
         "Point offset: " + (params.point_offset == null ? "—" : params.point_offset),
         "Unused / row: " + rowSlack,
       );
-    } else {
+    } else if (!continuous) {
       registration.push(
         "Y phase: " + formatPhase(params.y_phase_fraction || 0, timing ? timing.row_period_s : null),
         "XA: " + Number(params.point_a_s || 0).toFixed(3) + " s",
@@ -317,6 +383,11 @@
       "--",
       "Valid pixels: " + valid,
       "Median samples / pixel: " + medianSamples,
+      ...(continuous && result && result.qc ? [
+        "Empty pixels: " + result.qc.empty,
+        "Single-sample pixels: " + result.qc.single,
+        "Largest gap within an active line: " + formatGeneral(result.qc.max_gap_s, 12) + " s",
+      ] : []),
       "Warnings: " + (warnings.length ? warnings.join(" | ") : "None"),
     ];
     if (result && !processed) lines.push("", "Processed map unavailable; raw reconstruction retained.");
@@ -363,6 +434,7 @@
   api.exporting = Object.freeze({
     formatGeneral,
     matrixCsv,
+    lineTimingCsv,
     preparedCsv,
     preparationToDict,
     processedMetadata,

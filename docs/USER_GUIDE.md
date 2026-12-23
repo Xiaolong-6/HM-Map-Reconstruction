@@ -66,7 +66,23 @@ Signal Preparation does not alter the stored raw source.
 
 ## 3. Reconstruction
 
-### Geometry first
+### Continuous line
+
+Choose **Continuous line** for same-direction forward scans followed by a return. Each row represents one forward pass. Use the same time origin as the imported trace.
+
+1. Enter **Rows** and **Columns**. Rows must match the acquisition. Columns control output sampling along X and can be changed later. Choose the first-row direction.
+2. Optionally enter the width and height in mm. Choose pixels, mm or µm for the map axes. Width is the distance covered during the retained constant-speed interval. A missing dimension keeps index labels on that axis.
+3. Enter **Active / s** or supply width and speed. Either action sets **Hold duration**, so the next recommendation keeps that time. Clear the checkbox to estimate it. **Line cycle / s** includes forward motion, turnaround, return and Y step.
+4. Choose **Recommend line timing** or enter the first forward start, cycle and active duration yourself. The recommendation replaces earlier corrections. Verify the timing against your stage log. The signal alone cannot identify absolute position.
+5. Check early, middle and late rows with **Line number** and **Zoom to line**. Green indicates retained time and gray marks excluded time. Orange flags a forward line with missing bins. Drag **Start** to shift the grid, **End** to change the active duration and **Next** to change the nominal period around the selected line.
+6. **Fixed** uses the same cadence throughout. **Adaptive** estimates bounded per-line shifts using a measurable reverse pass. It can decline a weak match. **Manual** lets you edit the selected line offset in ms or drag its Start marker. Switching from Adaptive to Manual preserves the fitted offsets. Line numbers start at 1 in the inspector and at 0 in the timing CSV.
+7. **Largest gap** jumps to the line with the longest uncovered time. **Compare column counts** lists exact sample statistics for alternate choices. Select a count to re-bin. Empty bins have zero samples, single bins have one, and median n includes empty bins. Reducing the number of columns trades spatial detail for better coverage.
+
+Changes to the timing fields reuse the current offsets. Select Fixed then Adaptive to refit, or recommend timing again. Strong acceleration inside the retained interval, skipped physical rows, weak reverse signal and different motion paths require special care. The program cannot recover positions from a time series alone in those cases.
+
+**Line timing CSV** exports actual start and end times, offsets and gap statistics. **Counts CSV** exports the sample count raster. A v4 project contains the source data. The offline tool needs no server to open it.
+
+### Step scan geometry
 
 Enter:
 
@@ -77,7 +93,7 @@ Enter:
 
 The maximum reconstruction size is 1,000,000 pixels.
 
-### Recommend registration
+### Step scan recommendation
 
 After geometry is entered, **Recommend registration** estimates an initial registration from the prepared trace.
 
@@ -85,7 +101,7 @@ Rows and Columns constrain the timing estimator. Scan pattern and first-row dire
 
 The result displays an estimated Y period, X period and a confidence label. Treat it as an initializer. Visually inspect the trace and map, then refine if necessary.
 
-### Manual registration
+### Manual step registration
 
 The parameters are grouped by physical role.
 

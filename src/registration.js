@@ -112,8 +112,9 @@
     let centerCost=0,transitionReward=0,count=0;
     const first=resampled.tMin+phase;
     const scanRows=Math.min(rows+2,Math.ceil(resampled.duration/rowPeriod)+2);
+    const rowStride=Math.max(1,Math.floor(scanRows*cols/16000));
     const offsets=[0.25,0.34,0.43];
-    for(let row=-1;row<scanRows;row+=1){
+    for(let row=-1;row<scanRows;row+=rowStride){
       const rowBase=first+row*rowPeriod;
       for(let col=0;col<cols;col+=1){
         const center=rowBase+col*pointPeriod;
@@ -167,11 +168,18 @@
 
   function recommend(time,values,geometry,options){
     const rows=Number(geometry&&geometry.rows),cols=Number(geometry&&geometry.cols);
+    if(rows*cols>1000000)throw new Error("Map size exceeds the 1,000,000-pixel reconstruction limit.");
     if(!Number.isInteger(rows)||rows<1||!Number.isInteger(cols)||cols<1){
       throw new Error("Enter positive integer Rows and Columns before recommending registration.");
     }
-    const resampled=resampleUniform(time,values,options&&options.maxSamples);
+    // Preserve several samples per nominal cell on larger grids. This trace
+    // is only used for timing estimation, never for reconstructing values.
+    const budget = Math.min(120000, Math.max(6000, rows * cols * 16));
+    const resampled=resampleUniform(time,values,(options&&options.maxSamples)||budget);
     const row=estimatePeriod(resampled.edge,resampled.dt,resampled.duration/rows,0.55,1.55);
+    if (row.best_lag / cols < 2) {
+      throw new Error("Too few samples per point for automatic step registration. Check geometry or choose Continuous line for moving scans.");
+    }
     const point=estimatePeriod(resampled.edge,resampled.dt,row.period_s/cols,0.55,1.45);
     const windowFraction=clamp(Number(options&&options.windowFraction)||0.65,0.1,1);
     const halfWindow=windowFraction*point.period_s/2;

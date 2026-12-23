@@ -22,6 +22,12 @@ The oracle covers:
 - histograms;
 - project compatibility.
 
+## Continuous line coverage
+
+Synthetic tests exercise irregular timestamps, a known linear gradient, deliberately strong return samples, gaps and tied boundary times. Full-width Phase Window provides an independent check for a constant lattice. Tests also cover an asymmetric synthetic profile with a compressed return, a quiet return, flat traces, a known drift curve, v4 round-trips, CSV diagnostics, marker interactions and physical axes. The adaptive test checks residual timing error against the generated motion.
+
+The browser test reuses generated data to check manual correction, exact per-bin counts, mode switching and a downloaded v4 project. No measurement files are required. The pinned Python implementation remains the reference for the older algorithms and schemas.
+
 ## Browser acceptance
 
 CI launches real headless Chrome against `file://index.html` and verifies:

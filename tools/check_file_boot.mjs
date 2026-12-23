@@ -60,7 +60,7 @@ await command("Page.navigate", { url: fileUrl });
 let state = null;
 for (let attempt = 0; attempt < 150; attempt += 1) {
   const result = await command("Runtime.evaluate", {
-    expression: "({readyState:document.readyState,appReady:document.documentElement.dataset.appReady||null,url:location.href,api:typeof window.MapReconstructionWeb,appState:typeof (window.MapReconstructionWeb&&window.MapReconstructionWeb.appState)})",
+    expression: "({readyState:document.readyState,appReady:document.documentElement?.dataset.appReady||null,url:location.href,api:typeof window.MapReconstructionWeb,appState:typeof (window.MapReconstructionWeb&&window.MapReconstructionWeb.appState)})",
     returnByValue: true,
   });
   state = result.result && result.result.value;

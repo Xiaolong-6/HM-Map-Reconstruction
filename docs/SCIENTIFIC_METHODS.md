@@ -49,6 +49,22 @@ A moving quantile is used as a dark-envelope observation. Response direction det
 
 An optional value gate restricts samples eligible for baseline estimation.
 
+## Continuous line reconstruction
+
+This method assumes one uniform-speed forward interval per cycle. For zero-based acquisition row r, define the start as `a = start_s + r × period_s + offsets_s[r]` and the end as `b = a + active_s`. The period includes return and idle time. Active intervals must be ordered and disjoint. Manual offsets are shown in milliseconds but stored in seconds.
+
+For C columns, boundaries are `a + (j/C) × active_s` for j from 0 to C. Each bin owns its left edge and excludes its right edge. Each timestamp contributes to at most one bin. An empty bin has value NaN and count zero. The mean or median is computed on original samples, with equal weight per reading. Dense bursts therefore carry more weight in the mean. Orientation is applied to values and counts together. Reversing the first direction reverses all columns on every row.
+
+Physical coordinates are outer edges from zero to the entered width and height. Bin centers are half a pitch from the edges. Width divided by speed gives active duration. Cropping acceleration requires setting the corresponding physical span. Y flip is display-only. The largest gap includes uncovered time at both edges of an active span. The column comparison uses the same boundaries and timestamps as reconstruction.
+
+### Line recommendation
+
+The estimator uses a bounded uniform approximation of the prepared trace for timing only. It locates a correlation peak in absolute differences near the nominal cycle and refines over multiple lines. A cyclic phase search compares forward profiles against the preceding reversed, time-compressed signal. It searches approximate speed ratios from 1.5 to 6. A long quiet interval can veto a false match inside the forward profile. For a quiet return it proposes a low-confidence interval from the contrast of folded edge energy.
+
+Without a supplied duration, a matched return uses a candidate stationary interval when its phase is consistent with the estimated turn. Otherwise the initializer provisionally allocates 88% of a cycle to total motion. It divides that motion time according to the inferred speed ratio. This fraction is a heuristic. Timing confidence does not establish a calibrated physical width. Use **Hold duration** and the controller's constant-speed travel time when available.
+
+Adaptive correction searches a neighbourhood no larger than 7% of the period or 45% of excluded time, whichever is smaller. It rejects weak or edge-of-search peaks and requires evidence on at least 35% of rows and at least three lines. A local median and interpolation estimate missing offsets between matched lines. The first and last estimates extend to unmatched ends. Corrections are relative to the median shift. Only timing corrections are interpolated. No missing signal samples are synthesized. Fixed or manual correction is preferable when reverse profiles differ materially from forward profiles. Output resolution does not establish instrument resolution.
+
 ## Phase Window reconstruction
 
 ### Timing anchors
@@ -147,7 +163,7 @@ Timing windows are generated in acquisition order, then output orientation is ap
 
 This orientation step is applied identically to reconstructed values and sample counts.
 
-## Registration recommendation
+## Step registration recommendation
 
 The recommendation algorithm is a heuristic initializer.
 
@@ -155,7 +171,7 @@ The timing estimator currently uses **Rows** and **Columns** as its timing prior
 
 ### Resampling
 
-Finite trace samples are interpolated to a uniformly spaced representation capped at 6000 samples. The signal is centered and scaled with a MAD-based scale when possible.
+Finite trace samples are interpolated to a uniformly spaced representation with a budget of 16 samples per requested cell, bounded between 6,000 and 120,000 and limited by available readings for large inputs. The signal is centered and scaled with a MAD-based scale when possible.
 
 ### Edge representation
 

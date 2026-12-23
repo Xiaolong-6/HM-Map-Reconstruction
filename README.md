@@ -19,9 +19,22 @@ The application is organized as four independent scientific stages:
 
 Raw imported data remains authoritative. Display controls do not mutate stored scientific arrays.
 
-## Current reconstruction model: Phase Window
+## Choosing a scan mode (v0.2.0)
 
-The current production reconstruction model is **Dual Offset — Phase Window**. The old Legacy Dual Offset model is not exposed for new work; old projects using it are read for compatibility and converted to the Phase Window representation.
+| Stage motion | Stage 3 mode | Timing controls |
+| --- | --- | --- |
+| Pause at every point | Step · Phase Window | Row and point anchors, phase, acquisition width |
+| Constant-speed forward passes with return between lines | Continuous line | First start, line cycle, active duration or speed, line offsets |
+
+### Continuous line
+
+Enter the number of forward passes and choose a column count. If known, enter the constant-speed span in mm and speed in mm/s or set the forward duration directly. **Recommend line timing** uses periodicity and, where available, compressed reverse profiles to initialize timing. Check the overlays on early, middle and late lines. The estimated interval is provisional. Calibrate it against the motion controller before quantitative use.
+
+Every original timestamp inside a forward interval is assigned to one spatial bin. Returns are excluded. Compare coverage with **Compare column counts**. Empty bins remain missing. Optional physical axes, fixed, adaptive and manual line offsets, a line timing CSV and counts CSV are supported. See the [walkthrough](docs/USER_GUIDE.md#continuous-line) and [timing model](docs/SCIENTIFIC_METHODS.md#continuous-line-reconstruction).
+
+### Step · Phase Window
+
+The default step-scan method is **Dual Offset — Phase Window**. The old Legacy Dual Offset model is not exposed for new work; old projects using it are read for compatibility and converted to the Phase Window representation.
 
 Let:
 
@@ -117,7 +130,7 @@ The algorithm should be treated cautiously, or a different reconstruction strate
 
 The software validates the hard mathematical constraints above, but it cannot prove that a periodic model is physically appropriate for a particular experiment. The **Samples / pixel** map, timing trace and reconstructed image should therefore be inspected together.
 
-## Registration recommendation
+## Step registration recommendation
 
 After entering the map geometry, **Recommend registration** estimates an initial Y period, X period and sampling phase from the prepared trace.
 
@@ -175,12 +188,15 @@ Smooth view uses bilinear interpolation in value space for visualization only. I
 
 ## Projects and compatibility
 
-`.hmmap` is a ZIP-based project container containing `project.json` and the embedded raw source CSV. The Web application reads project schemas v1, v2 and v3 and verifies the embedded source SHA-256.
+`.hmmap` is a ZIP-based project container containing `project.json` and the embedded raw source CSV. The Web application reads project schemas v1 through v4 and verifies the embedded source SHA-256.
 
 New projects use the existing schema family:
 
 - v2 for Phase Window with default Signal Preparation;
-- v3 when non-default Signal Preparation must be persisted.
+- v3 for Phase Window with non-default Signal Preparation
+- v4 for Continuous line, including resolved offsets and preparation.
+
+A project embeds the source CSV. Keep projects and measurement reports private when working with confidential data.
 
 Legacy v1 projects are accepted for compatibility and translated to the current Phase Window representation in the UI.
 

@@ -74,7 +74,7 @@ The Web loader:
 5. parses the embedded CSV;
 6. restores preparation, registration, processing and display state.
 
-Stored and DEFLATE-compressed ZIP entries are readable. The Web writer produces a deterministic stored ZIP without adding a new project-schema family.
+Stored and DEFLATE-compressed ZIP entries are readable. The Web writer produces a deterministic stored ZIP for the selected registration method.
 
 ## Project schemas
 
@@ -96,12 +96,19 @@ Project with persisted non-default Signal Preparation.
 
 v3 contains both the reconstruction/map-processing state and preparation state required to reproduce the prepared signal.
 
+### v4 — `map-reconstruction-project-v4`
+
+Reserved for `registration.method = continuous_line`. The geometry stores rows, columns, same-direction orientation, first-row direction, aggregation, nullable width_mm and height_mm, and axis_unit (px, mm or µm). Registration stores start_s, period_s, active_s, drift_mode and offsets_s in acquisition order. The offsets array contains one finite value per row. Fixed mode stores all zeros. The loader rejects overlapping intervals, missing offsets and incompatible schema/method pairs.
+
+Preparation is always included. Reopening applies the saved offsets directly without running the estimator. This version requires a v4-capable reader. The historical Python reference covers the older project formats.
+
 ## Web save behavior
 
 The Web application writes:
 
 - v2 when the current method is Phase Window and preparation is default;
-- v3 when preparation is non-default.
+- v3 for Phase Window with non-default preparation
+- v4 for Continuous line.
 
 New Web work does not write a new Legacy v1 project.
 
@@ -115,4 +122,4 @@ A hash mismatch rejects the project rather than silently loading different sourc
 
 Do not change the meaning of an existing schema field to add new functionality.
 
-If a future reconstruction strategy cannot be represented without ambiguity by v1/v2/v3, add a deliberately versioned schema extension and preserve the old readers.
+If a future reconstruction strategy cannot be represented without ambiguity by an existing version, add a deliberately versioned schema extension and preserve the old readers.

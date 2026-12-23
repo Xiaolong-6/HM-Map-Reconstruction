@@ -75,8 +75,12 @@ await command("Runtime.enable");
 await command("Page.enable");
 await command("DOM.enable");
 await command("Performance.enable");
-await command("Page.navigate", { url: fileUrl });
-await waitFor('document.documentElement && document.documentElement.dataset.appReady==="true"', "application boot");
+// The preceding gate may still have the same file open. Require the new
+// document, including the brief interval before its root element exists.
+const targetUrl = new URL(fileUrl);
+targetUrl.searchParams.set("gate", "large");
+await command("Page.navigate", { url: targetUrl.href });
+await waitFor(`location.href===${JSON.stringify(targetUrl.href)} && document.documentElement?.dataset.appReady==="true"`, "application boot");
 
 const documentNode = await command("DOM.getDocument", { depth: -1, pierce: true });
 const inputNode = await command("DOM.querySelector", { nodeId: documentNode.root.nodeId, selector: "#csv-file" });

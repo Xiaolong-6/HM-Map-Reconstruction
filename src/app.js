@@ -27,6 +27,18 @@
   let processedMapController = null;
   let reconstructionTimer = null;
   let reconstructionQueued = false;
+  const isLine = api.lineControls.isLine;
+  const lines = api.lineControls.create({
+    state, schedule:scheduleReconstruction, renderTrace:renderRegistrationTrace,
+    zoom:view=>registrationPlotController.setView(view),
+    clearNote:()=>renderRegistrationRecommendation(null)
+  });
+
+  function mapAxes() {
+    const p = state.reconstructionParams;
+    return isLine() && p ? {widthMm:p.width_mm, heightMm:p.height_mm, axisUnit:p.axis_unit}
+      : {xLabel:"Column", yLabel:"Row"};
+  }
 
   function setStatus(id, message, kind) {
     const node = byId(id);
@@ -344,13 +356,13 @@
     if (registrationPlotController) {
       registrationPlotController.setData(state.prepared.time_s, series, {
         yLabel: display.axisLabel,
-        markers: registrationMarkers(),
+        ...(isLine() ? lines.traceConfig() : {markers:registrationMarkers()}),
       });
       syncAxisFields("registration", registrationPlotController.resolvedView());
     } else {
       api.plotting.drawTraces(canvas, state.prepared.time_s, series, {
         yLabel: display.axisLabel,
-        markers: registrationMarkers(),
+        ...(isLine() ? lines.traceConfig() : {markers:registrationMarkers()}),
       });
     }
   }
@@ -371,9 +383,12 @@
   }
 
   function invalidateReconstruction() {
+    if (reconstructionTimer != null) clearTimeout(reconstructionTimer);
+    reconstructionQueued = false;
     state.reconstruction = null;
     state.reconstructionParams = null;
     state.processed = null;
+    lines.render();
     state.histogram = null;
     state.colorLimits = null;
     byId("save-project-button").disabled = true;
@@ -387,6 +402,7 @@
   }
 
   function recomputePreparation() {
+    renderRegistrationRecommendation(null);
     syncPreparationControls();
     invalidateReconstruction();
     if (!state.source || !state.signal) {
@@ -443,6 +459,10 @@
       return;
     }
     try {
+      if (isLine()) {
+        lines.recommend();
+        return;
+      }
       const recommendation = api.registrationRecommendation.recommend(
         state.prepared.time_s,
         state.prepared.values,
@@ -474,6 +494,7 @@
   }
 
   function syncReconstructionControls() {
+    lines.sync();
     const fixed = byId("window-mode").value === "fixed_duration";
     const fractionField = byId("window-fraction").closest(".field");
     const durationField = byId("window-duration").closest(".field");
@@ -503,6 +524,8 @@
     if (!state.prepared || !state.signal) return;
     if (reconstructionTimer != null) clearTimeout(reconstructionTimer);
     reconstructionQueued = true;
+    for (const id of ["save-project-button","export-raw-button","line-export","counts-export"]) byId(id).disabled = true;
+    document.querySelector('.stage-button[data-stage="4"]').disabled = true;
     setStatus("reconstruction-status", "Updating reconstruction…");
     const delay = Math.max(0, Number(delayMs == null ? 70 : delayMs));
     reconstructionTimer = setTimeout(() => {
@@ -520,23 +543,16 @@
     data.signals[state.signal] = state.prepared.values;
 
     try {
-      state.reconstructionParams = api.reconstruction.normalizePhaseWindowParams({
-        ...baseReconstructionParams(),
-        y_phase_fraction: Number(byId("y-phase").value),
-        x_period_offset: Number(byId("x-period-offset").value),
-        x_phase_fraction: Number(byId("x-phase").value),
-        window_mode: byId("window-mode").value,
-        window_fraction: Number(byId("window-fraction").value),
-        window_duration_s: Number(byId("window-duration").value),
-        aggregation: byId("phase-aggregation").value,
-      });
-      state.reconstruction = api.reconstruction.reconstructPhaseWindow(
-        data,
-        state.signal,
-        state.reconstructionParams,
-      );
+      const params = isLine() ? lines.params() : api.reconstruction.normalizePhaseWindowParams(summaryParams());
+      const run = isLine() ? api.continuous.reconstruct : api.reconstruction.reconstructPhaseWindow;
+      state.reconstructionParams = params;
+      state.reconstruction = run(data, state.signal, params);
       byId("save-project-button").disabled = !state.rawBytes;
-      const counts = Array.from(state.reconstruction.sample_counts);
+      let minCount=Infinity, maxCount=0;
+      for (const count of state.reconstruction.sample_counts) {
+        minCount=Math.min(minCount,count);
+        maxCount=Math.max(maxCount,count);
+      }
       const finitePixels = Array.from(state.reconstruction.values).filter(Number.isFinite).length;
       const summary = byId("reconstruction-summary");
       summary.className = "summary";
@@ -544,17 +560,27 @@
         "<dl>" +
         "<dt>Map</dt><dd>" + state.reconstruction.rows + " × " + state.reconstruction.cols + "</dd>" +
         "<dt>Finite</dt><dd>" + finitePixels + " / " + state.reconstruction.values.length + "</dd>" +
-        "<dt>Samples / px</dt><dd>" + Math.min(...counts) + " – " + Math.max(...counts) + "</dd>" +
+        "<dt>Samples / px</dt><dd>" + minCount + " – " + maxCount + "</dd>" +
         "</dl>";
-      setStatus("reconstruction-status", "Reconstruction updated automatically.", "ok");
+      if (isLine()) {
+        const {qc}=state.reconstruction;
+        const missingRows=qc.rows.filter(row=>row.empty===params.cols).length;
+        setStatus("reconstruction-status",
+          missingRows ? missingRows+" lines have no data. Check timing." :
+            finitePixels+" / "+state.reconstruction.values.length+" bins measured · "+qc.empty+" empty",
+          missingRows ? "error" : "ok");
+      } else setStatus("reconstruction-status", "Reconstruction updated automatically.", "ok");
     } catch (error) {
       state.reconstruction = null;
       state.reconstructionParams = null;
+      byId("save-project-button").disabled = true;
       const summary = byId("reconstruction-summary");
       summary.className = "summary empty";
       summary.textContent = "Reconstruction unavailable.";
       setStatus("reconstruction-status", error.message || String(error), "error");
     }
+    lines.render();
+    renderRegistrationTrace();
     renderReconstruction();
     recomputeAnalysis();
     updateStageAvailability();
@@ -607,15 +633,14 @@
         scale:display.scale,
         unit:display.unit,
         smooth:state.mapViewMode === "smooth",
-        xLabel:"Column",
-        yLabel:"Row",
+        ...mapAxes(),
       },
     );
     countMapController.setData(
       state.reconstruction.sample_counts,
       state.reconstruction.rows,
       state.reconstruction.cols,
-      {counts:true,flipY:state.flipY,scale:1,unit:"samples",xLabel:"Column",yLabel:"Row"},
+      {counts:true,flipY:state.flipY,scale:1,unit:"samples",...mapAxes()},
     );
   }
 
@@ -758,8 +783,7 @@
           scale:display.scale,
           unit:display.unit,
           smooth:state.mapViewMode === "smooth",
-          xLabel:"Column",
-          yLabel:"Row",
+          ...mapAxes(),
         },
       );
     }else{
@@ -839,23 +863,28 @@
     setControl("map-cols", params.cols);
     setControl("scan-pattern", params.scan_pattern);
     setControl("first-row-direction", params.first_row_ltr ? "ltr" : "rtl");
-    setControl("row-a", params.row_a_s);
-    setControl("row-b", params.row_b_s);
-    setControl("rows-apart", params.rows_apart);
-    setControl("row-offset", params.row_offset);
-    setControl("point-a", params.point_a_s);
-    setControl("point-b", params.point_b_s);
-    setControl("points-apart", params.points_apart);
-    setControl("y-phase", params.y_phase_fraction);
-    setControl("x-period-offset", params.x_period_offset);
-    setControl("x-phase", params.x_phase_fraction);
-    setControl("window-mode", params.window_mode);
-    setControl("window-fraction", params.window_fraction);
-    setControl(
-      "window-duration",
-      params.window_duration_s == null ? 0.1 : params.window_duration_s,
-    );
-    setControl("phase-aggregation", params.aggregation);
+    setControl("reconstruction-method", saved.method === "continuous_line" ? saved.method : "dual_offset_phase_window");
+    lines.reset(isLine() ? params : null);
+    if (!isLine()) {
+      setControl("row-a", params.row_a_s);
+      setControl("row-b", params.row_b_s);
+      setControl("rows-apart", params.rows_apart);
+      setControl("row-offset", params.row_offset);
+      setControl("point-a", params.point_a_s);
+      setControl("point-b", params.point_b_s);
+      setControl("points-apart", params.points_apart);
+      setControl("y-phase", params.y_phase_fraction);
+      setControl("x-period-offset", params.x_period_offset);
+      setControl("x-phase", params.x_phase_fraction);
+      setControl("window-mode", params.window_mode);
+      setControl("window-fraction", params.window_fraction);
+      setControl(
+        "window-duration",
+        params.window_duration_s == null ? 0.1 : params.window_duration_s,
+      );
+      setControl("phase-aggregation", params.aggregation);
+    }
+    registrationPlotController.autoscale();
 
     setControl("map-baseline", proc.baseline_mode);
     setControl("map-baseline-percentile", proc.baseline_percentile);
@@ -972,6 +1001,8 @@
   }
 
   function commitLoadedSource(source, rawBytes, filename, preferredSignal) {
+    lines.reset();
+    registrationPlotController.autoscale();
     state.source = source;
     state.rawBytes = rawBytes;
     state.originalFilename = filename;
@@ -1130,6 +1161,10 @@
       );
       const display = currentDisplayUnit();
       const metadata = api.exporting.processedMetadata({
+        method: state.reconstruction.method,
+        params: state.reconstructionParams,
+        result: state.reconstruction,
+        flipY: state.flipY,
         signal: state.signal,
         scientificUnit: api.displayUnits.scientificUnitForSignal(state.signal),
         rawDisplayUnit: rawDisplayUnit(),
@@ -1155,6 +1190,7 @@
   }
 
   function summaryParams() {
+    if (isLine()) return lines.params();
     return {
       ...baseReconstructionParams(),
       y_phase_fraction: Number(byId("y-phase").value),
@@ -1173,7 +1209,7 @@
       signal: state.signal,
       source: state.source,
       preparation: state.prepared ? state.prepared.config : preparationConfig(),
-      method: "dual_offset_phase_window",
+      method: byId("reconstruction-method").value,
       params: state.reconstructionParams || summaryParams(),
       processing: analysisConfig(),
       flipY: state.flipY,
@@ -1272,12 +1308,12 @@
         rawBytes: state.rawBytes,
         originalFilename: state.originalFilename,
         signal: state.signal,
-        method: "dual_offset_phase_window",
+        method: byId("reconstruction-method").value,
         reconstructionParams: state.reconstructionParams,
         preparation: preparationConfig(),
         processing: analysisConfig(),
         flipY: state.flipY,
-        applicationVersion: "0.1.0",
+        applicationVersion: "0.2.0",
       });
       downloadBlob(
         new Blob([result.bytes], { type: "application/zip" }),
@@ -1304,6 +1340,7 @@
     });
     registrationPlotController = new api.interactivePlot.TracePlotController(byId("registration-trace-canvas"), {
       onMarkerMove(id, value, finished) {
+        if (isLine()) return lines.moveMarker(id, value, finished);
         setControl(id, Number(value).toPrecision(9));
         renderRegistrationTrace();
         scheduleReconstruction(finished ? 0 : 55);
@@ -1404,7 +1441,28 @@
     byId("registration-autoscale").addEventListener("click", () => registrationPlotController.autoscale());
     byId("registration-reset-x").addEventListener("click", () => registrationPlotController.fullX());
     byId("registration-apply-axes").addEventListener("click", () => applyAxisFields("registration", registrationPlotController));
-    byId("recommend-registration-button").addEventListener("click", recommendRegistration);
+    lines.bind();
+    byId("recommend-registration-button").addEventListener("click", () => {
+      if (!isLine()) return recommendRegistration();
+      setStatus("reconstruction-status","Checking line timing and flyback…");
+      const button=byId("recommend-registration-button");
+      button.disabled=true;
+      setTimeout(()=>{
+        try { if (isLine()) recommendRegistration(); }
+        finally { button.disabled=!state.prepared; }
+      },35);
+    });
+    byId("line-export").addEventListener("click", () => {
+      if (state.reconstruction?.method!=="continuous_line") return;
+      downloadText(api.exporting.lineTimingCsv(state.reconstructionParams,state.reconstruction),
+        sourceStem()+"_line_timing.csv","text/csv;charset=utf-8");
+    });
+    byId("counts-export").addEventListener("click", () => {
+      const m=state.reconstruction;
+      if (m?.method!=="continuous_line") return;
+      downloadText(api.exporting.matrixCsv(m.sample_counts,m.rows,m.cols),
+        sourceStem()+"_sample_counts.csv","text/csv;charset=utf-8");
+    });
     byId("reset-reconstruction-maps").addEventListener("click", () => {
       rawMapController.reset();
       countMapController.setView(rawMapController.resolvedView(), false);

@@ -101,6 +101,7 @@
         yLabel: this.config.yLabel,
         view: this.view,
         markers: this.config.markers || [],
+        lineWindows: this.config.lineWindows,
         regions,
       });
     }
@@ -127,6 +128,14 @@
     }
 
     _nearestMarker(position, viewport) {
+      if (this.config.lineWindows && position.y < viewport.top) {
+        if (position.y < viewport.top - 23 || position.y > viewport.top - 5) return null;
+        const boxes = api.plotting.lineMarkerLabels(
+          this.canvas.getContext("2d"), viewport, this.config.markers || [],
+        );
+        const box = boxes.find(item => position.x >= item.left && position.x <= item.left + item.width);
+        return box ? box.marker : null;
+      }
       let best = null;
       for (const marker of this.config.markers || []) {
         const value = Number(marker.value);
@@ -167,11 +176,12 @@
       const viewport = this._viewport();
       if (!viewport) return;
       const position = this._position(event);
-      if (!this._inside(position, viewport)) return;
-
       const marker = this._nearestMarker(position, viewport);
+      const onLabel = marker && this.config.lineWindows && position.y < viewport.top;
+      if (!onLabel && !this._inside(position, viewport)) return;
       if (marker) {
-        this.drag = { type: "marker", markerId: marker.id };
+        const dx = onLabel ? api.plotting.xToPixel(marker.value, viewport) - position.x : 0;
+        this.drag = { type: "marker", markerId: marker.id, dx };
         this.canvas.setPointerCapture(event.pointerId);
         event.preventDefault();
         return;
@@ -206,7 +216,7 @@
       }
 
       if (this.drag.type === "marker") {
-        const value = Math.max(viewport.data.xMin, Math.min(viewport.data.xMax, api.plotting.pixelToX(position.x, viewport)));
+        const value = Math.max(viewport.data.xMin, Math.min(viewport.data.xMax, api.plotting.pixelToX(position.x + this.drag.dx, viewport)));
         if (typeof this.options.onMarkerMove === "function") this.options.onMarkerMove(this.drag.markerId, value, false);
         return;
       }
@@ -245,7 +255,7 @@
         const viewport = this._viewport();
         const position = this._position(event);
         if (viewport && typeof this.options.onMarkerMove === "function") {
-          const value = Math.max(viewport.data.xMin, Math.min(viewport.data.xMax, api.plotting.pixelToX(position.x, viewport)));
+          const value = Math.max(viewport.data.xMin, Math.min(viewport.data.xMax, api.plotting.pixelToX(position.x + finished.dx, viewport)));
           this.options.onMarkerMove(finished.markerId, value, true);
         }
       } else if (finished.type === "region") {
@@ -320,7 +330,7 @@
     _viewport(){
       if(!this.rows||!this.cols)return null;
       return api.plotting.heatmapViewport(
-        this.canvas.clientWidth,this.canvas.clientHeight,this.rows,this.cols,this.view,
+        this.canvas.clientWidth,this.canvas.clientHeight,this.rows,this.cols,this.view,this.config,
       );
     }
 
