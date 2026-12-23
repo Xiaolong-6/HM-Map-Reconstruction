@@ -773,10 +773,10 @@ for(const [width,height] of [[1366,768],[1024,768],[390,844],[1600,900]]) {
     const panel=document.getElementById("pixel-inspector");
     const plot=document.getElementById("px-plot");
     const area=stage.querySelector(".workspace");
-    return [stage,panel,plot,area,document.querySelector(".topbar")].filter(
-      n=>!n.clientWidth || n.scrollWidth>n.clientWidth+1 ||
+    return [document.body,stage,panel,plot,area,document.querySelector(".topbar"),document.getElementById("px-apply")].filter(
+      n=>!n.clientWidth || n.scrollWidth>n.clientWidth+1 || n.getBoundingClientRect().right>innerWidth+1 ||
           (getComputedStyle(n).overflowY==="hidden" && n.scrollHeight>n.clientHeight+1)
-    ).map(n=>[n.id || n.className,n.clientWidth,n.scrollWidth,n.clientHeight,n.scrollHeight]);
+    ).map(n=>[n.id || n.className,n.clientWidth,n.scrollWidth,n.clientHeight,n.scrollHeight,n.getBoundingClientRect().right]);
   })()`);
   if(clipped.length) throw new Error("Clipped timing tools at "+width+"px "+JSON.stringify(clipped));
   if(width===1366)await screenshot("07-laptop");
