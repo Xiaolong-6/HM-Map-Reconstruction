@@ -9,6 +9,16 @@
     return Array.from(values).filter(Number.isFinite);
   }
 
+  // Dense maps exceed the argument limit of Math.min(...values) in browsers.
+  function extrema(values) {
+    let minimum = Infinity, maximum = -Infinity;
+    for (const value of values) {
+      minimum = Math.min(minimum, value);
+      maximum = Math.max(maximum, value);
+    }
+    return { minimum, maximum };
+  }
+
   function tokenize(expression) {
     const tokens = [];
     let index = 0;
@@ -212,8 +222,8 @@
       baseline=config.baseline_value;
     } else if(config.baseline_mode==="mean") baseline=math.mean(finiteRaw);
     else if(config.baseline_mode==="median") baseline=math.median(finiteRaw);
-    else if(config.baseline_mode==="minimum") baseline=Math.min(...finiteRaw);
-    else if(config.baseline_mode==="maximum") baseline=Math.max(...finiteRaw);
+    else if(config.baseline_mode==="minimum") baseline=extrema(finiteRaw).minimum;
+    else if(config.baseline_mode==="maximum") baseline=extrema(finiteRaw).maximum;
     else if(config.baseline_mode==="percentile") {
       if(!(config.baseline_percentile>=0&&config.baseline_percentile<=100)) throw new Error("Baseline percentile must be between 0 and 100.");
       baseline=math.quantile(finiteRaw,config.baseline_percentile/100);
@@ -225,9 +235,11 @@
       if(Number.isFinite(raw[i])) { valid[i]=1; values[i]=raw[i]-baseline; } else values[i]=NaN;
     }
 
-    if(config.transform==="absolute") for(let i=0;i<values.length;i+=1) if(valid[i]) values[i]=Math.abs(values[i]);
-    else if(config.transform==="negate") for(let i=0;i<values.length;i+=1) if(valid[i]) values[i]=-values[i];
-    else if(config.transform==="custom") {
+    if(config.transform==="absolute") {
+      for(let i=0;i<values.length;i+=1) if(valid[i]) values[i]=Math.abs(values[i]);
+    } else if(config.transform==="negate") {
+      for(let i=0;i<values.length;i+=1) if(valid[i]) values[i]=-values[i];
+    } else if(config.transform==="custom") {
       values=evaluateExpression(config.custom_expression,values);
       let generated=0;
       for(let i=0;i<values.length;i+=1) {
@@ -239,12 +251,13 @@
 
     let finite=finiteValues(values);
     if(config.normalization==="max_magnitude") {
-      const reference=finite.length?Math.max(...finite.map(Math.abs)):0;
+      const {minimum,maximum}=extrema(finite);
+      const reference=finite.length?Math.max(Math.abs(minimum),Math.abs(maximum)):0;
       if(reference===0) throw new Error("Cannot normalize by max magnitude because the reference is zero.");
       for(let i=0;i<values.length;i+=1) if(Number.isFinite(values[i])) values[i]/=reference;
     } else if(config.normalization==="min_max") {
       if(finite.length) {
-        const min=Math.min(...finite),max=Math.max(...finite);
+        const {minimum:min,maximum:max}=extrema(finite);
         if(max===min) throw new Error("Cannot apply min-max normalization because all finite values are equal.");
         for(let i=0;i<values.length;i+=1) if(Number.isFinite(values[i])) values[i]=(values[i]-min)/(max-min);
       }
@@ -277,7 +290,7 @@
     const finite=finiteValues(values);
     if(!finite.length) return null;
     let minimum,maximum;
-    if(config.color_range_mode==="auto") { minimum=Math.min(...finite); maximum=Math.max(...finite); }
+    if(config.color_range_mode==="auto") { ({minimum,maximum}=extrema(finite)); }
     else if(config.color_range_mode==="percentile") {
       if(!(config.percentile_low>=0&&config.percentile_low<config.percentile_high&&config.percentile_high<=100)) throw new Error("Color percentiles must satisfy 0 <= low < high <= 100.");
       minimum=math.quantile(finite,config.percentile_low/100); maximum=math.quantile(finite,config.percentile_high/100);
@@ -308,7 +321,8 @@
 
   function autoBinCount(values) {
     if(values.length<=1) return 10;
-    const min=Math.min(...values),max=Math.max(...values),range=max-min;
+    const {minimum,maximum}=extrema(values);
+    const range=maximum-minimum;
     if(range===0) return 10;
     const q25=math.quantile(values,0.25),q75=math.quantile(values,0.75);
     const fd=2*(q75-q25)*Math.pow(values.length,-1/3);
@@ -326,7 +340,7 @@
     let minimum,maximum;
     if(config.range_mode==="manual") { minimum=config.minimum; maximum=config.maximum; }
     else {
-      minimum=Math.min(...finite); maximum=Math.max(...finite);
+      ({minimum,maximum}=extrema(finite));
       if(minimum===maximum) { const pad=Math.max(Math.abs(minimum)*0.01,0.5); minimum-=pad; maximum+=pad; }
     }
     const below=finite.filter(v=>v<minimum).length,above=finite.filter(v=>v>maximum).length;

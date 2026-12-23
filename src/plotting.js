@@ -149,11 +149,16 @@
     }
     // At very high density, group subpixel rows per screen column. A warning
     // takes priority so it is still visible until the user zooms in.
-    let column = -1, flagged = false;
+    function tick(x, width) {
+      context.fillStyle = "#ea580c";
+      context.fillRect(x, viewport.top, Math.min(4, width), Math.min(5, viewport.plotHeight));
+    }
+    let column = -1, flagged = false, partial = false;
     function flushColumn() {
       if (column < 0) return;
       context.fillStyle = flagged ? warning : active;
       context.fillRect(column, viewport.top, 1, viewport.plotHeight);
+      if (partial && !flagged) tick(column, 1);
     }
     const secondsPerPixel = (viewport.xMax - viewport.xMin) / viewport.plotWidth;
     for (let i = Math.max(0, low - 1); i < windows.length; i += 1) {
@@ -168,11 +173,37 @@
           flushColumn();
           column = x;
           flagged = false;
+          partial = false;
         }
         flagged = flagged || row.warning;
+        partial = partial || row.partial;
         continue;
       }
-      band(row.start, row.end, row.warning ? warning : active);
+      const bins = row.partial;
+      const width = bins && (row.end - row.start) / bins.cols;
+      if (bins && width >= secondsPerPixel) {
+        // Inspect only visible bins, in acquisition order. Coalesce equal
+        // neighbors so fractional pixel edges don't stripe a solid band.
+        const first = Math.max(0, Math.floor((viewport.xMin - row.start) / width));
+        const last = Math.min(bins.cols, Math.ceil((viewport.xMax - row.start) / width));
+        let run = first, color = active;
+        for (let c = first; c < last; c += 1) {
+          const index = i * bins.cols + (bins.rtl ? bins.cols - 1 - c : c);
+          const nextColor = bins.counts[index] === 0 ? warning : active;
+          if (nextColor !== color) {
+            band(row.start + run * width, row.start + c * width, color);
+            run = c;
+            color = nextColor;
+          }
+        }
+        band(row.start + run * width, row.start + last * width, color);
+      } else {
+        band(row.start, row.end, row.warning ? warning : active);
+        if (bins && row.end > viewport.xMin) {
+          const x = xToPixel(Math.max(viewport.xMin, row.start), viewport);
+          tick(x, xToPixel(Math.min(viewport.xMax, row.end), viewport) - x);
+        }
+      }
       band(row.end, next, flyback);
     }
     flushColumn();
@@ -260,15 +291,29 @@
       context.beginPath();
       let started = false;
       const indices = traceEnvelopeIndices(timeS, item.values, viewport, envelopeBuckets);
+      const dots = item.samples && indices.length <= Math.max(12,plotWidth/3);
+      let lastTime;
       for (const index of indices) {
         const scale = Number.isFinite(item.scale) ? item.scale : 1;
         const value = item.values[index] * scale;
         if (!Number.isFinite(value)) { started = false; continue; }
         const x = xPixel(timeS[index]), y = yPixel(value);
-        if (!started) { context.moveTo(x, y); started = true; }
+        const gap=item.gap;
+        const crossesGap=gap && lastTime<gap.start && timeS[index]>=gap.end;
+        if (!started || crossesGap) { context.moveTo(x, y); started = true; }
         else context.lineTo(x, y);
+        lastTime=timeS[index];
       }
       context.stroke();
+      if (dots) {
+        context.fillStyle = item.color || colors[seriesIndex % colors.length];
+        const scale = Number.isFinite(item.scale) ? item.scale : 1;
+        for (const index of indices) {
+          const value=item.values[index]*scale;
+          if (!Number.isFinite(value)) continue;
+          context.fillRect(xPixel(timeS[index])-1.6,yPixel(value)-1.6,3.2,3.2);
+        }
+      }
     });
     context.setLineDash([]);
 
@@ -487,15 +532,24 @@
     const rasterHeight=Math.max(2,Math.floor(height));
     const output=new Float64Array(rasterWidth*rasterHeight);
     output.fill(NaN);
+    const raster=Object.freeze({values:output,width:rasterWidth,height:rasterHeight});
+    if(!values||rows<1||cols<1||values.length!==rows*cols)return raster;
     for(let y=0;y<rasterHeight;y+=1){
       const dataY=viewport.yMin+(y+0.5)/rasterHeight*(viewport.yMax-viewport.yMin);
       const rowCoordinate=(flipY?rows-dataY:dataY)-0.5;
+      const displayRow=Math.floor(dataY);
+      const sourceRow=flipY?rows-1-displayRow:displayRow;
       for(let x=0;x<rasterWidth;x+=1){
         const dataX=viewport.xMin+(x+0.5)/rasterWidth*(viewport.xMax-viewport.xMin);
-        output[y*rasterWidth+x]=bilinearValue(values,rows,cols,rowCoordinate,dataX-0.5);
+        // The pixel view determines the missing-data mask. A missing neighbor
+        // prevents interpolation, but must not erase a measured bin.
+        const owner=values[sourceRow*cols+Math.floor(dataX)];
+        if(!Number.isFinite(owner))continue;
+        const smooth=bilinearValue(values,rows,cols,rowCoordinate,dataX-0.5);
+        output[y*rasterWidth+x]=Number.isFinite(smooth)?smooth:owner;
       }
     }
-    return Object.freeze({values:output,width:rasterWidth,height:rasterHeight});
+    return raster;
   }
 
   function drawHeatmap(canvas, values, rows, cols, options) {

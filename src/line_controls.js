@@ -121,11 +121,14 @@
         {id:"line-active",label:"End",value:ends[r],color:"#c25a14"}
       ];
       if (r+1<p.rows) markers.push({id:"line-period",label:"Next",value:starts[r+1],color:"#275fe6"});
+      const bins={counts:result.sample_counts,cols:p.cols,rtl:p.first_row_ltr===false};
       return {
         markers,
-        lineWindows:starts.map((start,i)=>({
-          start,end:ends[i],next:starts[i+1],warning:result.qc.rows[i].empty>0
-        }))
+        lineWindows:starts.map((start,i)=>{
+          const empty=result.qc.rows[i].empty;
+          return {start,end:ends[i],next:starts[i+1],warning:empty===p.cols,
+            partial:empty>0 && empty<p.cols ? bins : null};
+        })
       };
     }
 
@@ -159,12 +162,20 @@
       zoom({xMin:start-0.1*cycle,xMax:start+1.12*cycle});
     }
 
+    function selectRow(row) {
+      write("index",row+1);
+      sync();
+      inspect();
+    }
+
     function inspect() {
       const qc=state.reconstruction?.qc;
       const r=index(), row=qc?.rows[r];
       field("selection").textContent=Number.isInteger(r) && r>=0 ? "Line "+(r+1) : "";
       field("row-stats").textContent=row ?
-        row.empty+" empty · "+row.single+" single · "+(row.max_gap_s*1000).toFixed(1)+" ms max gap" : "";
+        (row.empty===state.reconstruction.cols ? "No readings across this line" :
+          row.empty+" / "+state.reconstruction.cols+" bins missing · "+row.single+" single · "+
+          (row.max_gap_s*1000).toFixed(1)+" ms max gap") : "";
     }
 
     function advice() {
@@ -196,7 +207,7 @@
       field("times").textContent="Flyback + idle ≈ "+(p.period_s-p.active_s).toPrecision(4)+
         " s · "+(timing.bin_s*1000).toPrecision(4)+" ms per column";
       field("metrics").innerHTML=[
-        [percent(qc.empty,n),"Empty"],[percent(qc.single,n),"Single"],[qc.median_count,"Median n"]
+        [percent(qc.empty,n),"Empty bins"],[percent(qc.single,n),"Single"],[qc.median_count,"Median n"]
       ].map(([value,label])=>"<div><strong>"+value+"</strong>"+label+"</div>").join("");
       advice();
     }
@@ -267,7 +278,7 @@
       });
       sync();
     }
-    return {bind,params,reset,sync,recommend,render,traceConfig,moveMarker};
+    return {bind,params,selectRow,reset,sync,recommend,render,traceConfig,moveMarker};
   }
   api.lineControls=Object.freeze({create,isLine});
 })(window);

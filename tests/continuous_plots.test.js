@@ -99,6 +99,37 @@ test("zoomed registration clips active and return bands while preserving markers
   assert.ok(canvas.text.some(item => item.label === "Start"));
 });
 
+test("partial lines mark only empty bins in acquisition order, including reversed lines", () => {
+  const counts = Int32Array.from([1,1,1,1, 2,0,1,2, 0,0,0,0]);
+  for (const rtl of [false,true]) {
+    const canvas = recorder();
+    const lineWindows = [
+      {start:0,end:4}, {start:4,end:8,partial:{counts,cols:4,rtl}},
+      {start:8,end:12,warning:true}
+    ];
+    plotting.drawTraces(canvas,[0,12],[{values:[0,1]}],{lineWindows,view:{xMin:4,xMax:11}});
+    const [left,gap,right,missing] = canvas.bands;
+    assert.deepEqual([gap.x,gap.w],[rtl?268:168,100]);
+    assert.equal(gap.color,missing.color);
+    assert.equal(left.color,right.color);
+    assert.notEqual(left.color,gap.color);
+  }
+});
+
+test("subpixel gaps use a top tick on green without scanning the counts array", () => {
+  const counts = new Proxy({}, {get(){ throw new Error("Unnecessary lookup"); }});
+  const canvas = recorder();
+  const lineWindows = [
+    {start:0,end:1,partial:{counts,cols:100000}}, {start:1,end:2}, {start:2,end:3,warning:true}
+  ];
+  plotting.drawTraces(canvas,[0,3],[{values:[0,1]}],{lineWindows});
+  const [partial,tick,full,missing] = canvas.bands;
+  assert.equal(partial.color,full.color);
+  assert.notEqual(partial.color,missing.color);
+  assert.equal(tick.y,partial.y);
+  assert.ok(tick.h <= 5 && tick.w <= 4);
+});
+
 test("overview limits subpixel timeline draws to the screen width and keeps warnings", () => {
   const canvas = recorder();
   const lineWindows = Array.from({length:12000},(_,i) =>

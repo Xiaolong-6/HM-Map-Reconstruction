@@ -116,16 +116,18 @@
   function partition(time, timing, cols, writePixel) {
     const rows = timing.row_starts_s.length;
     const rowStats = [];
+    const binWidth = timing.active_s / cols;
     let empty = 0, single = 0, used = 0, maxGap = 0;
     for (let r = 0; r < rows; r += 1) {
       const start = timing.row_starts_s[r], end = timing.row_ends_s[r];
-      const begin = math.lowerBound(time, start);
+      const begin = math.lowerBound(time, math.timeCut(start, binWidth));
       let first = begin, left = start, rowEmpty = 0, rowSingle = 0;
       for (let c = 0; c < cols; c += 1) {
         const right = c + 1 === cols ? end : start + ((c + 1) / cols) * timing.active_s;
         if (!(right > left)) throw new Error("Column duration is below the available numeric precision.");
         let last = first;
-        while (last < time.length && time[last] < right) last += 1;
+        const cut = math.timeCut(right, binWidth);
+        while (last < time.length && time[last] < cut) last += 1;
         if (last === first) rowEmpty += 1;
         if (last === first + 1) rowSingle += 1;
         if (writePixel) writePixel(r * cols + c, first, last);
@@ -140,7 +142,7 @@
         let previous = start, gap = 0;
         for (let i = begin; i < first; i += 1) {
           gap = Math.max(gap, time[i] - previous);
-          previous = time[i];
+          previous = Math.max(start, time[i]);
         }
         gap = Math.max(gap, end - previous);
         maxGap = Math.max(maxGap, gap);

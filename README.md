@@ -19,12 +19,14 @@ The application is organized as four independent scientific stages:
 
 Raw imported data remains authoritative. Display controls do not mutate stored scientific arrays.
 
-## Choosing a scan mode (v0.2.0)
+## Choosing a scan mode (v0.2.1)
 
 | Stage motion | Stage 3 mode | Timing controls |
 | --- | --- | --- |
 | Pause at every point | Step · Phase Window | Row and point anchors, phase, acquisition width |
 | Constant-speed forward passes with return between lines | Continuous line | First start, line cycle, active duration or speed, line offsets |
+
+In either mode, use **Inspect gaps** in Stage 3 to check empty pixels against recorded timestamps. A count of zero means no reading fell inside the selected time window. A measured value of zero has a positive count. See [Checking missing pixels](docs/USER_GUIDE.md#checking-missing-pixels) for timing adjustments and the optional **Gaps** preview.
 
 ### Continuous line
 
@@ -184,7 +186,7 @@ Maps support:
 - double-click/reset view;
 - synchronized Raw map / Samples-per-pixel navigation.
 
-Smooth view uses bilinear interpolation in value space for visualization only. It does not modify reconstructed/processed arrays or exports, and it does not interpolate across non-finite pixels. Samples / pixel remains a discrete Pixel view.
+**Smooth** uses bilinear interpolation where the required neighbors are finite. Along a gap, each measured cell retains its own value and the gap keeps its original size. **Samples / pixel** remains discrete. Rendering and gap previews leave scientific arrays, analysis, projects and exports unchanged.
 
 ## Projects and compatibility
 
