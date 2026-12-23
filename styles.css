@@ -108,8 +108,8 @@ pre {
 #context-name,#file-context strong {
   min-width:0; white-space:nowrap; text-overflow:ellipsis; overflow:hidden;
 }
-#context-name { direction:rtl; text-align:left; unicode-bidi:plaintext; flex:0 1 auto; }
-#file-context strong { max-width:32%; color:var(--text); font-weight:600; }
+#context-name { direction:rtl; text-align:left; unicode-bidi:plaintext; }
+#file-context strong { flex:none; max-width:42%; color:var(--text); font-weight:600; }
 #file-context #context-size { color:var(--accent); }
 #theme-select {
   width:auto; min-width:80px; min-height:30px; padding:2px 6px; margin-left:auto;

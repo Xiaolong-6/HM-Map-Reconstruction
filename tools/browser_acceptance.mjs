@@ -779,7 +779,12 @@ for(const [width,height] of [[1366,768],[1024,768],[390,844],[1600,900]]) {
     ).map(n=>[n.id || n.className,n.clientWidth,n.scrollWidth,n.clientHeight,n.scrollHeight,n.getBoundingClientRect().right]);
   })()`);
   if(clipped.length) throw new Error("Clipped timing tools at "+width+"px "+JSON.stringify(clipped));
-  if(width===1366)await screenshot("07-laptop");
+  if(width===1366){
+    if(!await evaluate('[...document.querySelectorAll("#file-context strong")].every(n=>n.scrollWidth<=n.clientWidth+1)')){
+      throw new Error("The long file name truncated the signal or map dimensions.");
+    }
+    await screenshot("07-laptop");
+  }
 }
 // During a rapid drag the last painted trial is visible but cannot be committed.
 if(!await evaluate(`(() => {
