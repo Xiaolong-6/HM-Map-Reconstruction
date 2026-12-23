@@ -19,14 +19,20 @@ The application is organized as four independent scientific stages:
 
 Raw imported data remains authoritative. Display controls do not mutate stored scientific arrays.
 
-## Choosing a scan mode (v0.2.1)
+## Inspecting a reconstruction (v0.3.0)
+
+Hover over a pixel to read its value and count. Click it to see the contributing timestamps, a crosshair on both maps and statistics for the prepared readings. **Locate missing** follows actual zero-count windows. **Max raw gap** locates the longest interval between any two recording timestamps, including pauses and return motion.
+
+In Step mode, switch between linked **Basic** and **Advanced** timing or compare sampling windows. Both modes support a draggable time overview, view history and undo for registration changes. In Map Analysis, inspect regions, line profiles, histogram selections and before/after views. Export a figure in PNG, SVG or TIFF from the measured grid. See the [user guide](docs/USER_GUIDE.md).
+
+## Choosing a scan mode
 
 | Stage motion | Stage 3 mode | Timing controls |
 | --- | --- | --- |
 | Pause at every point | Step · Phase Window | Row and point anchors, phase, acquisition width |
 | Constant-speed forward passes with return between lines | Continuous line | First start, line cycle, active duration or speed, line offsets |
 
-In either mode, use **Inspect gaps** in Stage 3 to check empty pixels against recorded timestamps. A count of zero means no reading fell inside the selected time window. A measured value of zero has a positive count. See [Checking missing pixels](docs/USER_GUIDE.md#checking-missing-pixels) for timing adjustments and the optional **Gaps** preview.
+In either mode, use **Locate missing** in Stage 3 to check empty pixels against recorded timestamps. A count of zero means no reading fell inside the selected time window. A measured value of zero has a positive count. See [Checking missing pixels](docs/USER_GUIDE.md#checking-missing-pixels) for timing adjustments and the optional **Gaps** preview.
 
 ### Continuous line
 

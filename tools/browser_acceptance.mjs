@@ -307,6 +307,14 @@ const afterZoom = await evaluate('Number(document.getElementById("prep-x-max").v
 if (!(afterZoom < beforeZoom)) throw new Error("Preparation wheel zoom did not change X range.");
 await click("prep-autoscale");
 
+// A manual baseline needs a valid interval before advancing.
+await setValue("dark-mode","manual_regions","change");
+await waitFor('document.getElementById("continue-reconstruction-button").disabled && document.getElementById("prep-note").textContent.includes("Draw")',
+  "disabled continuation without a manual region");
+await click("add-dark-region");
+await command("Input.dispatchKeyEvent",{type:"keyDown",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
+await command("Input.dispatchKeyEvent",{type:"keyUp",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
+await waitFor('document.getElementById("add-dark-region").getAttribute("aria-pressed")==="false"',"cancel drawing");
 // Draw one real dark region using mouse input.
 await click("add-dark-region");
 const traceRect = await evaluate(`(() => {
@@ -330,6 +338,15 @@ if (!prepHiddenContract.gateHidden) throw new Error("Inactive gate controls must
 await layoutContract(2);
 stageSidebarWidths.push(await evaluate('document.querySelector("#stage-2 .control-panel").getBoundingClientRect().width'));
 await screenshot("02-signal-preparation");
+await waitFor('document.getElementById("prep-note").textContent.includes("Baseline fitted")',"baseline preview only");
+await evaluate('document.querySelector("#stage-2 .axis-menu summary").click()');
+for(const [id,value] of [["prep-x-min",20],["prep-x-max",32],["prep-y-min",10],["prep-y-max",11]]) await setValue(id,value);
+await click("prep-apply-axes");
+await click("apply-baseline");
+await waitFor('!document.querySelector("#stage-2 .axis-menu").open && +document.getElementById("prep-x-min").value===20 && +document.getElementById("prep-x-max").value===32 && +document.getElementById("prep-y-min").value<1',
+  "automatic Y fitting with X preserved");
+await click("apply-baseline");
+await click("prep-autoscale");
 
 // Step 3: geometry-driven registration recommendation on a trace with 10 s row / 1 s point periods.
 await click("continue-reconstruction-button");
@@ -760,17 +777,25 @@ await click("inspect-gaps");
 await click("reset-reconstruction-maps");
 // The count map stays clickable through Flip Y, including over preview estimates.
 await click("flip-y");
-const targetGap = await evaluate(`(() => {
+const flippedCell = col => evaluate(`(() => {
   const c=document.getElementById("count-canvas"), rect=c.getBoundingClientRect();
   const v=window.MapReconstructionWeb.plotting.heatmapViewport(c.clientWidth,c.clientHeight,4,8,null,
     {widthMm:2,heightMm:3,axisUnit:"mm"});
-  return {x:rect.left+v.left+v.plotWidth*1.5/8,y:rect.top+v.top+v.plotHeight*2.5/4};
+  return {x:rect.left+v.left+v.plotWidth*(${col}-0.5)/8,y:rect.top+v.top+v.plotHeight*2.5/4};
 })()`);
+const targetGap=await flippedCell(2);
 for (const type of ["mousePressed","mouseReleased"]) {
   await command("Input.dispatchMouseEvent",{type,...targetGap,button:"left",clickCount:1});
 }
 await waitFor(detail+'.includes("Row 2 · Col 2") && !document.getElementById("gap-detail").hidden',
   "inspect flipped count-map pixel");
+for (const [direction,expected] of [["prev",2],["next",4]]) {
+  const measured=await flippedCell(3);
+  await dragBetween(measured,measured);
+  await waitFor(detail+'.includes("Row 2 · Col 3") && '+detail+'.includes("Median")',"measured pixel between gaps");
+  await click("gap-"+direction);
+  if(!(await evaluate(detail)).includes("Row 2 · Col "+expected)) throw new Error("Skipped neighboring gap.");
+}
 await click("flip-y");
 
 // Step windows centered between consecutive readings can be widened.
@@ -785,7 +810,38 @@ await waitFor('!document.getElementById("gap-widen").hidden && document.getEleme
 await click("gap-widen");
 await waitFor('window.MapReconstructionWeb.appState.reconstruction?.sample_counts.every(n=>n===1) && document.getElementById("gap-nav").hidden',
   "full Step windows count every boundary exactly once");
-await evaluate("document.querySelector('.stage-button[data-stage=\"4\"]').click()");
+// Exercise a measured pixel through the same map events as an empty one.
+const pixelTarget = async (id,x,y) => evaluate(`(() => {
+  const c=document.getElementById("${id}"), rect=c.getBoundingClientRect();
+  const api=window.MapReconstructionWeb,m=api.appState.reconstruction;
+  const v=api.plotting.heatmapViewport(c.clientWidth,c.clientHeight,m.rows,m.cols);
+  return {x:rect.left+v.left+v.plotWidth*${x},y:rect.top+v.top+v.plotHeight*${y}};
+})()`);
+async function dragBetween(a,b) {
+  await command("Input.dispatchMouseEvent",{type:"mousePressed",...a,button:"left",clickCount:1});
+  await command("Input.dispatchMouseEvent",{type:"mouseMoved",...b,button:"left",buttons:1});
+  await command("Input.dispatchMouseEvent",{type:"mouseReleased",...b,button:"left",clickCount:1});
+}
+const measuredPoint=await pixelTarget("map-canvas",1.5/8,0.5/4);
+await command("Input.dispatchMouseEvent",{type:"mouseMoved",...measuredPoint});
+await waitFor('!document.getElementById("pixel-tip").hidden && document.getElementById("pixel-tip").textContent.includes("Samples  1")',
+  "tooltip shows measured count");
+await dragBetween(measuredPoint,measuredPoint);
+await waitFor(detail+'.includes("Row 1 · Col 2") && '+detail+'.includes("Median") && '+detail+'.includes("Std 0")',
+  "one-sample statistics and trace");
+await click("inspect-gaps");
+await click("step-advanced");
+await click("step-basic");
+await click("registration-fit-x");
+await click("registration-previous");
+await setValue("basic-line-period",11);
+await waitFor('window.MapReconstructionWeb.appState.reconstruction?.timing.row_period_s===11',"basic registration");
+await click("registration-undo");
+await waitFor('window.MapReconstructionWeb.appState.reconstruction?.timing.row_period_s===10',"undo registration");
+await evaluate('document.querySelector("#step-advisor summary").click()');
+await waitFor('document.querySelectorAll("#step-window-table tbody tr").length>=5',"Step coverage comparison");
+await click("continue-analysis");
+
 await setValue("hist-range-mode","manual","change");
 await setValue("hist-min",1e12,"change");
 await setValue("hist-max",2e12,"change");
@@ -798,9 +854,43 @@ await setValue("map-transform","raw","change");
 await setValue("value-scale","log10","change");
 await waitFor('document.getElementById("processed-map-empty").textContent.includes("Try Linear")',
   "explanation for non-positive logarithmic input");
-await setValue("value-scale","linear","change");
-await waitFor('document.getElementById("processed-map-empty").classList.contains("hidden")',
+await waitFor('!document.getElementById("log-recovery").hidden && document.getElementById("log-explanation").textContent.includes("All 32")',
+  "logarithm exclusion counts");
+await click("recover-absolute");
+await waitFor('window.MapReconstructionWeb.appState.processed.values.some(Number.isFinite)',"absolute value recovery");
+await click("recover-linear");
+await waitFor('document.getElementById("processed-map-empty").classList.contains("hidden") && document.getElementById("log-recovery").hidden',
   "linear map recovery");
+
+const activateTool = async name=>evaluate(`document.querySelector('[data-at="${name}"]').click()`);
+await activateTool("rectangle");
+const cornerA=await pixelTarget("processed-map-canvas",0.26,0.26);
+const cornerB=await pixelTarget("processed-map-canvas",0.74,0.74);
+await dragBetween(cornerA,cornerB);
+await waitFor('document.getElementById("at-results").textContent.includes("Measured 8 ")',"measured rectangular ROI");
+for(const mode of ["horizontal","vertical"]) {
+  await activateTool(mode);
+  await waitFor('document.getElementById("at-results").textContent.includes("Measured")',"measured profile");
+}
+await activateTool("compare");
+await waitFor('document.querySelector(".at-comparing")!==null',"before / after view");
+await click("at-reset");
+await evaluate('document.querySelector("#stage-4 .compact-details summary").click()');
+await click("export-figure-button");
+await setValue("figure-width",800);
+await setValue("figure-height",600);
+await setValue("figure-title","Measured pixels");
+for(const format of ["png","svg","tiff"]){
+  await setValue("figure-format",format);
+  await waitFor('!document.getElementById("figure-save").disabled',format+" preview");
+  await click("figure-save");
+  const file=await readFile(await waitForDownload("_figure."+format));
+  if(format==="png" && file.readUInt32BE(0)!==0x89504e47 ||
+     format==="tiff" && file.readUInt32LE(0)!==0x002a4949 ||
+     format==="svg" && !file.toString().includes("Measured pixels"))throw new Error("Invalid figure "+format);
+}
+await click("figure-close");
+if(exceptions.length) throw new Error("Browser exception: "+JSON.stringify(exceptions.map(e=>e.exception?.description||e.text)));
 
 socket.close();
 console.log(JSON.stringify({
@@ -812,5 +902,6 @@ console.log(JSON.stringify({
   projectRoundTripMaxDelta: maxRoundTripDelta,
   continuousProjectRoundTrip: true,
   gapInspectionAndRecovery: true,
+  pixelTraceRoiAndFigures: true,
   screenshots: ["01-import-data","02-signal-preparation","03-reconstruction","04-map-analysis"],
 }, null, 2));

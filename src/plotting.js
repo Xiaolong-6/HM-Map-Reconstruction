@@ -42,6 +42,21 @@
     return Object.freeze({ xMin, xMax, yMin, yMax });
   }
 
+  // Fit only visible traces. Keep the requested time span, even after
+  // changing a baseline, engineering unit or polarity.
+  function fitVisibleY(time,series,xMin,xMax) {
+    const first=api.math.lowerBound(time,xMin),last=api.math.upperBound(time,xMax);
+    let lo=Infinity,hi=-Infinity;
+    for(const item of series) {
+      for(let i=first;i<last;i++) {
+        const y=item.values[i]*(item.scale??1);
+        if(Number.isFinite(y)) {lo=Math.min(lo,y);hi=Math.max(hi,y);}
+      }
+    }
+    const pad=Math.max((hi-lo)*0.08,Math.abs(hi)*1e-6,1e-12);
+    return lo===Infinity ? {xMin,xMax} : {xMin,xMax,yMin:lo-pad,yMax:hi+pad};
+  }
+
   function traceViewport(width, height, timeS, series, view) {
     const data = traceDataBounds(timeS, series);
     if (!data) return null;
@@ -273,7 +288,7 @@
     for (let tick = 0; tick <= 5; tick += 1) {
       const fraction = tick / 5, y = margin.top + fraction * plotHeight;
       context.beginPath(); context.moveTo(margin.left, y); context.lineTo(margin.left + plotWidth, y); context.stroke();
-      context.fillText(formatTick(yMax - fraction * (yMax - yMin), yMax - yMin), margin.left - 8, y);
+      context.fillText(formatTick(yMax - fraction * (yMax - yMin), yMax - yMin), margin.left - 8, y, margin.left - 29);
     }
     context.textAlign = "center";
     context.textBaseline = "top";
@@ -313,6 +328,18 @@
           if (!Number.isFinite(value)) continue;
           context.fillRect(xPixel(timeS[index])-1.6,yPixel(value)-1.6,3.2,3.2);
         }
+      }
+      const sel=item.selected;
+      if(sel && sel.right>sel.left) {
+        const scale=item.scale??1;
+        context.save();
+        context.fillStyle=item.dotColor||"#d7401d";
+        for(let i=sel.left;i<sel.right;i++) {
+          const x=xPixel(timeS[i]),y=yPixel(item.values[i]*scale);
+          if(x<viewport.left || x>viewport.right || y<viewport.top || y>viewport.bottom)continue;
+          context.fillRect(x-2.6,y-2.6,5.2,5.2);
+        }
+        context.restore();
       }
     });
     context.setLineDash([]);
@@ -436,7 +463,7 @@
     if(!(xMin<xMax)||!(yMin<yMax))return null;
     const xExtent=physicalExtent(options&&options.widthMm,options&&options.axisUnit);
     const yExtent=physicalExtent(options&&options.heightMm,options&&options.axisUnit);
-    const margin={left:yExtent?70:48,right:82,top:30,bottom:44};
+    const margin={left:yExtent?70:48,right:94,top:32,bottom:44};
     const availableWidth=Math.max(1,width-margin.left-margin.right);
     const availableHeight=Math.max(1,height-margin.top-margin.bottom);
     // Keep view/pan coordinates in bin units; only physical displays with
@@ -595,9 +622,14 @@
     source.width=sourceWidth;source.height=sourceHeight;
     const sourceContext=source.getContext("2d");
     const image=sourceContext.createImageData(sourceWidth,sourceHeight);
+    const missing=/^#[0-9a-f]{6}$/i.test(options?.missingColor) ?
+      options.missingColor.slice(1).match(/../g).map(c=>parseInt(c,16)) : null;
     for(let index=0;index<sourceValues.length;index+=1){
       const target=index*4,value=sourceValues[index];
-      if(!Number.isFinite(value)){image.data[target+3]=0;continue;}
+      if(!Number.isFinite(value)){
+        if(missing) {image.data.set(missing,target);image.data[target+3]=255;}
+        continue;
+      }
       const color=colorAt((value-minimum)/(maximum-minimum));
       image.data[target]=color[0];image.data[target+1]=color[1];image.data[target+2]=color[2];image.data[target+3]=255;
     }
@@ -618,7 +650,7 @@
     context.lineWidth=1;
     context.strokeRect(viewport.left+.5,viewport.top+.5,viewport.plotWidth-1,viewport.plotHeight-1);
     context.fillStyle="#68738a";
-    context.font="11px Inter, Arial, sans-serif";
+    context.font="12px Inter, Arial, sans-serif";
     context.textBaseline="top";
     context.textAlign="center";
     const xTicks=mapAxisTicks(viewport.xMin,viewport.xMax,cols,viewport.xExtent,false,viewport.plotWidth,56);
@@ -662,12 +694,12 @@
       context.strokeStyle="#94a3b8";
       context.strokeRect(barX+.5,barY+.5,barW-1,barH-1);
       context.fillStyle="#4b5870";
-      context.font="10px ui-monospace,SFMono-Regular,Menlo,Consolas,DejaVu Sans Mono,monospace";
+      context.font="11px ui-monospace,SFMono-Regular,Menlo,Consolas,DejaVu Sans Mono,monospace";
       context.textAlign="left";
       context.textBaseline="top";
-      context.fillText(formatTick(maximum*scale,(maximum-minimum)*scale),barX+16,barY);
+      context.fillText(formatTick(maximum*scale,(maximum-minimum)*scale),barX+16,barY,canvas.clientWidth-barX-20);
       context.textBaseline="bottom";
-      context.fillText(formatTick(minimum*scale,(maximum-minimum)*scale),barX+16,barY+barH);
+      context.fillText(formatTick(minimum*scale,(maximum-minimum)*scale),barX+16,barY+barH,canvas.clientWidth-barX-20);
       if(unit){
         context.save();
         context.translate(barX+34,barY+barH/2);
@@ -687,9 +719,9 @@
     const scale=options&&Number.isFinite(options.scale)?options.scale:1;
     const unit=options&&options.unit?String(options.unit):"";
     const width=canvas.clientWidth,height=canvas.clientHeight;
-    const margin={left:58,right:26,top:34,bottom:50};
+    const margin={left:58,right:26,top:54,bottom:50};
     const pw=Math.max(1,width-margin.left-margin.right),ph=Math.max(1,height-margin.top-margin.bottom);
-    const maxCount=Math.max(1,...histogram.counts);
+    const maxCount=histogram.counts.reduce((max,n)=>Math.max(max,n),1);
     const minimum=histogram.minimum*scale,maximum=histogram.maximum*scale;
     const span=maximum-minimum;
     const stops=paletteStops(
@@ -702,7 +734,7 @@
       return [0,1,2].map(channel=>Math.round(stops[left][channel]*(1-f)+stops[right][channel]*f));
     }
 
-    context.font="11px Inter, Arial, sans-serif";
+    context.font="12px Inter, Arial, sans-serif";
     context.lineWidth=1;
     context.textBaseline="middle";
 
@@ -743,7 +775,7 @@
     context.strokeRect(margin.left+.5,margin.top+.5,pw-1,ph-1);
 
     context.fillStyle="#344054";
-    context.font="11px Inter, Arial, sans-serif";
+    context.font="12px Inter, Arial, sans-serif";
     context.textAlign="center";
     context.textBaseline="bottom";
     context.fillText(unit?"Value / "+unit:"Value",margin.left+pw/2,height-4);
@@ -754,7 +786,7 @@
     context.restore();
 
     context.fillStyle="#4b5870";
-    context.font="10px ui-monospace,SFMono-Regular,Menlo,Consolas,DejaVu Sans Mono,monospace";
+    context.font="11px ui-monospace,SFMono-Regular,Menlo,Consolas,DejaVu Sans Mono,monospace";
     context.textAlign="right";
     context.textBaseline="top";
     const suffix=unit?" "+unit:"";
@@ -763,12 +795,12 @@
       "  mean="+formatTick(histogram.mean*scale,span)+suffix+
       "  median="+formatTick(histogram.median*scale,span)+suffix,
       width-margin.right,
-      12
+      32, Math.max(100,width-margin.right-14)
     );
   }
 
   api.plotting = Object.freeze({
-    clearCanvas, drawTrace, drawTraces, lineMarkerLabels,
+    clearCanvas, fitVisibleY, drawTrace, drawTraces, lineMarkerLabels,
     traceDataBounds, traceViewport, traceEnvelopeIndices, xToPixel, yToPixel, pixelToX, pixelToY, formatTick,
     paletteStops, heatmapBounds, heatmapDisplayIndex, heatmapViewport, mapIndexTicks, mapPixelToData, bilinearValue, smoothHeatmapRaster, drawHeatmap, drawHistogram
   });

@@ -304,3 +304,12 @@ Palette, palette inversion, color limits, Y flip, axis zoom and histogram view a
 **Smooth** preserves the missing-data mask of the input raster. At each display location, a missing source cell remains blank. For a finite source cell, the renderer uses bilinear interpolation when all contributing neighbors are finite and falls back to the cell's own value otherwise.
 
 The optional Stage 3 **Gaps** preview creates a display copy. For a run of `n` consecutive zero-count bins between two finite measured values `A` and `B` in one row, estimate `k` is `A + (B − A) × k / (n + 1)` for `k = 1…n`. The entire run must fit the selected limit of 1, 3 or 5 bins. There is no extrapolation, interpolation across rows or use of return readings. Preview estimates never enter sample counts, analysis, projects or exports.
+
+
+## Pixel and region statistics
+
+The pixel inspector reuses the same half-open sample indices and orientation as reconstruction. Its mean, median and population standard deviation describe the prepared samples in the selected window before aggregation. One reading has zero population standard deviation. An empty window has no statistics.
+
+For spatial selections, include pixel centers inside the selected shape. A physical circle uses calibrated X and Y pitches when both are available. Compute statistics on finite processed values of nonempty pixels, weighted equally. Empty pixels and invalid processed values have separate counts. Population standard deviation divides by the included pixel count. The displayed uniformity metric is 100 × (1 − σ / |μ|) percent. It is undefined when μ is zero and can be negative when σ exceeds |μ|.
+
+A value-range selection includes both endpoints. Missing and non-finite pixels never participate. Horizontal and vertical profiles preserve gaps and follow increasing matrix indices. These selections and figure styling are transient views.

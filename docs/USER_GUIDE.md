@@ -2,6 +2,8 @@
 
 ## 1. Import Data
 
+After import, check the raw trace above the table. The file, signal and current map dimensions or sample count remain visible at the top. Hover over the file name to read it in full.
+
 ### HappyMeasure CSV
 
 Click **Open data** and select a HappyMeasure `single-v2` CSV. The application detects this format automatically, shows the source summary and selects `Current_A` by default when that signal exists.
@@ -42,6 +44,8 @@ Navigation:
 - **Axes**: enter exact axis limits;
 - **Full X**: restore the full time range.
 
+Changing the baseline or polarity preserves the visible time interval and fits Y to the visible traces. **Fit Y** also does this on demand. **Apply axes** closes the axes panel. Press Esc or click outside to dismiss it.
+
 ### Baseline modes
 
 **None**  
@@ -51,7 +55,7 @@ No baseline model is estimated.
 Use one fixed baseline value.
 
 **Manual dark regions**  
-Choose **Draw dark region** and drag directly on the trace, or enter `start,end` time intervals manually. Region medians are used as dark observations. The observations can be fit with a constant, linear or quadratic model.
+Choose **Draw dark region** and drag directly on the trace, or enter `start,end` time intervals manually. Press Esc to cancel drawing. Continue stays disabled until a valid fit is available. The fit is a preview until you select **Subtract B(t)**. Region medians are used as dark observations. The observations can be fit with a constant, linear or quadratic model.
 
 **Rolling quantile**  
 Estimate a moving dark envelope from the selected response direction, window duration and quantile. The rolling observations can be represented as piecewise-linear, linear or quadratic trend.
@@ -76,11 +80,23 @@ Choose **Continuous line** for same-direction forward scans followed by a return
 4. Choose **Recommend line timing** or enter the first forward start, cycle and active duration yourself. The recommendation replaces earlier corrections. Verify the timing against your stage log. The signal alone cannot identify absolute position.
 5. Check early, middle and late rows with **Line number** and **Zoom to line**. Green indicates retained time and gray marks excluded time. Orange covers missing bins or a wholly empty line. An orange tick at the top marks a partially covered line when individual bins are too narrow to see. Drag **Start** to shift the grid, **End** to change the active duration and **Next** to change the nominal period around the selected line.
 6. **Fixed** uses the same cadence throughout. **Adaptive** estimates bounded per-line shifts using a measurable reverse pass. It can decline a weak match. **Manual** lets you edit the selected line offset in ms or drag its Start marker. Switching from Adaptive to Manual preserves the fitted offsets. Line numbers start at 1 in the inspector and at 0 in the timing CSV.
-7. **Largest gap** jumps to the line with the longest uncovered time. **Compare column counts** lists exact sample statistics for alternate choices. Select a count to re-bin. Empty bins have zero samples, single bins have one, and median n includes empty bins. Reducing the number of columns trades spatial detail for better coverage.
+7. **Longest interval** jumps to the line with the longest uncovered time. **Compare column counts** lists exact sample statistics for alternate choices. Select a count to re-bin. Empty bins have zero samples, single bins have one, and median n includes empty bins. Reducing the number of columns trades spatial detail for better coverage.
 
 Changes to the timing fields reuse the current offsets. Select Fixed then Adaptive to refit, or recommend timing again. Strong acceleration inside the retained interval, skipped physical rows, weak reverse signal and different motion paths require special care. The program cannot recover positions from a time series alone in those cases.
 
 **Line timing CSV** exports actual start and end times, offsets and gap statistics. **Counts CSV** exports the sample count raster. A v4 project contains the source data. The offline tool needs no server to open it.
+
+### Step timing and navigation
+
+Start in **Basic**. Enter rows, columns, pattern and the first row direction. Choose **Recommend registration** for an initial fit, then verify the markers against the prepared trace. The line period includes return travel. The point period includes travel and dwell. First row start is an absolute recording time. First center is the delay from each row start to its first sampling center.
+
+Basic and Advanced edit the same timing. Changing line period keeps the first row start fixed. Changing point period keeps XA and the X phase and offset fixed, so the first center delay scales with the period. Editing First center adjusts X offset and X phase. Switch to **Advanced** to set the individual anchors, separations, phases and offsets. Switching views does not round or replace the stored parameters.
+
+Open **Compare sampling windows** to compare widths as percentages of the point period. Coverage and Single use all pixels as their denominator. Mean n includes empty pixels. Select a percentage to apply it and switch to fractional timing. A wider window can include transitions. Widths that cross row boundaries cannot be applied.
+
+Use **Fit Y** or **Fit X** to frame the matching marker pair. Choose a line number and **Fit line** to inspect one cycle. The overview strip covers the entire recording. Drag to select a range, drag inside it to pan or drag either edge to resize. Double-click to restore full time. When the strip has focus, use arrow keys to pan, + or − to zoom and Home to reset.
+
+**Previous view** revisits a trace range. **Undo** restores the preceding registration, including edits made by automatic fitting, marker dragging and width or column comparison. Opening another recording clears both histories.
 
 ### Step scan geometry
 
@@ -153,11 +169,17 @@ Map navigation:
 - double-click: reset;
 - **Reset map view**: restore the full map.
 
+### Trace a pixel
+
+Hover over the value or count map to read the underlying pixel, including in Smooth mode. Click to center crosshairs on that cell and inspect its sampling window. The trace shows the selected samples in red. When preparation changes the signal, the raw series is also shown in blue. The statistics use the prepared values, with standard deviation calculated over the population of readings in the window. Indices start at 1. Flip Y changes the view and preserves the original row numbers. Use the corner button to maximize a plot and Esc to restore it.
+
+**Valid pixels** counts nonempty windows. **Missing pixels** and **Single sample** report counts and shares of all requested pixels. **Max raw gap** locates the longest time between consecutive imported timestamps anywhere in the file, including flyback and idle time. **Longest interval** uses the forward pass of each continuous line and includes the time before its first reading and after its last. Neither interval necessarily contains an empty pixel.
+
 ### Checking missing pixels
 
 Start with **Samples / pixel**. A count of zero means the selected time interval contains no reading. A measured zero still has a positive count. A line drawn between readings on the trace can cross an empty interval. Both scan modes resolve tiny floating-point differences at shared boundaries by assigning a tied reading to the later interval.
 
-1. Click a missing pixel in either map or choose **Inspect gaps**. Use **‹** and **›** to check each empty pixel's time window and the nearest recorded times on either side. If the window lies outside the recording, check the start time, period and row count.
+1. Click a missing pixel in either map or choose **Locate missing**. Use **‹** and **Next ›** to check each empty pixel's time window and the nearest recorded times on either side. If the window lies outside the recording, check the start time, period and row count.
 2. **Missing line** jumps to a row with no readings in any requested pixel. A partially covered row has both measured and empty pixels. Use the arrows to inspect its gaps.
 3. In **Step · Phase Window**, **Full step windows (+N)** shows how many additional pixels would gain readings. Selecting it recalculates **every** pixel using the full point period. This may include transitions between points and change values that already had readings. Check the timing trace before accepting the wider windows. In **Continuous line**, try **Compare column counts** to evaluate coarser bins.
 
@@ -175,6 +197,19 @@ Available operations include:
 - transform: raw, absolute, negate or restricted custom expression;
 - normalization: none, maximum magnitude, min-max or reference;
 - linear or log10 value scale.
+
+**Processing invalid** counts measured pixels excluded by processing. The percentage uses measured pixels as its denominator. A log10 transform requires a positive input after baseline correction, transformation and normalization. **Use absolute values** replaces the transform with absolute value. Zero remains excluded. **Return to linear** preserves the other settings. Choose a scale deliberately because taking the absolute value removes sign information.
+
+### Measure regions, profiles and value ranges
+
+The toolbar above the plots uses processed values at measured pixel centers. **Clear** restores the distribution and ordinary map navigation. Hold Shift while dragging to pan during a selection. These tools leave the scientific arrays and saved data unchanged.
+
+- **ROI** — Drag opposite corners of a rectangle, drag from the center to the rim of a circle, or click polygon vertices and choose **Finish**. The map uses physical pixel spacing for circles when both physical axes are active. Statistics give equal weight to all measured pixels with finite processed values. **Missing** counts empty bins. **Excluded** counts measured bins whose processed value is non-finite.
+- **Profile** — Choose **Horizontal** or **Vertical**, then click or drag on the map or enter a one-based row or column number. The graph follows increasing column or row indices and leaves gaps at missing or excluded pixels.
+- **Brush range** — Drag across the distribution to highlight all measured pixels in the selected value range in gold. Both endpoints are included.
+- **Before / after** — Compare the reconstructed and processed maps side by side. Zoom or pan either view. Each map shows its own scale and color limits.
+
+ROI standard deviation uses the population formula, dividing by the number of included pixels. Uniformity is `100 × (1 − σ / |mean|)`. It can be negative for highly variable data and is undefined when the mean is zero.
 
 ### Figure
 
@@ -197,6 +232,20 @@ The histogram can use:
 - fixed bin width.
 
 ## Export
+
+### Export a scientific figure
+
+In **Map Analysis → Export**, choose **Figure · PNG / SVG / TIFF**. The preview shows the full processed matrix in acquisition orientation with the current Flip Y setting, palette, display units and physical calibration. Zoom, selections, gap previews and smoothing do not alter this export. Missing and non-finite bins use the selected swatch. Calibration applies to the outside edges of the grid. Uncalibrated axes use one-based bin centers.
+
+Edit the optional title, colorbar label, limits in display units and tick count. For uneven spacing, enter 2–12 increasing tick values separated by commas. Explicit ticks override the count. Values beyond the limits take the endpoint colors. Figure edits affect only the downloaded file.
+
+- **PNG** stores a lossless rendered image with print resolution metadata.
+- **SVG** keeps labels, ticks, borders and the colorbar as vector elements and embeds the measured grid as a native-resolution PNG. No external files are required.
+- **TIFF** stores uncompressed 8-bit RGB pixels with print resolution metadata.
+
+Choose 480–6000 pixels per side, up to 16 megapixels total. For PNG and TIFF, DPI changes nominal print size without changing pixel count. Use **Processed map + JSON** for numerical analysis.
+
+### Data and reports
 
 Available exports include:
 

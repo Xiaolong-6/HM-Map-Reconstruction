@@ -7,12 +7,16 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+  <div class="topbar">
   <nav class="workflow" aria-label="Map Reconstruction workflow">
     <button class="stage-button active" data-stage="1">1 <span>Import Data</span></button>
     <button class="stage-button" data-stage="2" disabled>2 <span>Signal Preparation</span></button>
     <button class="stage-button" data-stage="3" disabled>3 <span>Reconstruction</span></button>
     <button class="stage-button" data-stage="4" disabled>4 <span>Map Analysis</span></button>
   </nav>
+  <div id="file-context" hidden><span id="context-name"></span><strong id="context-signal"></strong><strong id="context-size"></strong></div>
+  </div>
+  <div id="pixel-tip" role="tooltip" hidden></div>
 
   <main>
     <section class="stage active" id="stage-1">
@@ -49,6 +53,10 @@
       </aside>
       <section class="workspace">
         <div class="workspace-heading"><div><p class="eyebrow">Input</p><h2>Data preview</h2></div><div id="import-status" class="status">Open a data file or project.</div></div>
+        <div id="import-trace" hidden>
+          <div class="panel-inline-heading"><h3 id="import-trace-label">Raw signal</h3><span id="import-span"></span></div>
+          <canvas id="import-canvas" aria-label="Raw signal overview"></canvas>
+        </div>
         <div id="import-preview" class="data-preview empty">No data loaded.</div>
       </section>
     </section>
@@ -79,6 +87,7 @@
           <label class="check-field wide"><input id="gate-enabled" type="checkbox"><span>Gate baseline candidates</span></label>
         </div>
         <div id="gate-fields" class="two-column" hidden><label class="field"><span id="gate-min-label">Gate min</span><input id="gate-min" type="number" value="0" step="any"></label><label class="field"><span id="gate-max-label">Gate max</span><input id="gate-max" type="number" value="1" step="any"></label></div>
+        <div id="prep-note" role="status" hidden></div>
         <div id="prepared-summary" class="summary empty">Preparation preview unavailable.</div>
         <button id="export-prepared-button" class="secondary-button" disabled>Export prepared CSV</button>
         <button id="continue-reconstruction-button" class="primary-button" disabled>Continue to Reconstruction</button>
@@ -92,7 +101,8 @@
             <div class="axis-grid"><label>X min<input id="prep-x-min" type="number" step="any"></label><label>X max<input id="prep-x-max" type="number" step="any"></label><label>Y min<input id="prep-y-min" type="number" step="any"></label><label>Y max<input id="prep-y-max" type="number" step="any"></label></div>
             <button id="prep-apply-axes" type="button">Apply axes</button>
           </div></details>
-          <span class="toolbar-hint">Wheel X · Shift+wheel Y · drag pan · double-click auto</span>
+          <button type="button" id="prep-fit-y" title="Rescale the visible signals in this time range">Fit Y</button>
+          <span id="prep-hint" class="toolbar-hint">Wheel X · Shift+wheel Y · drag pan · double-click auto</span>
         </div>
         <div class="legend" id="prep-legend"><button id="legend-raw" class="legend-toggle" type="button" aria-pressed="true"><i style="--legend:#275fe6"></i>Raw</button><button id="legend-baseline" class="legend-toggle" type="button" aria-pressed="true"><i style="--legend:#d97706"></i>Baseline B(t)</button><button id="legend-prepared" class="legend-toggle" type="button" aria-pressed="true"><i style="--legend:#168a62"></i>Prepared</button></div>
         <div class="plot-card trace-card"><canvas id="trace-canvas" aria-label="Signal preparation trace"></canvas><div id="trace-empty" class="empty-overlay">Import data to preview the signal.</div></div>
@@ -137,7 +147,7 @@
           <div class="line-inspector">
             <div class="panel-inline-heading">
               <h3>Inspect line</h3>
-              <button id="line-worst" class="text-button" type="button">Largest gap</button>
+              <button id="line-worst" class="text-button" type="button" title="Longest uncovered time within a forward pass, even if every bin has readings">Longest interval</button>
               <button id="line-zoom" class="text-button" type="button">Zoom to line</button>
             </div>
             <div class="two-column">
@@ -171,7 +181,7 @@
 
         <div class="parameter-group" id="phase-registration">
           <h3>Sampling window</h3>
-          <div class="two-column"><label class="field"><span>Window</span><select id="window-mode"><option value="fraction">Fraction of point period</option><option value="fixed_duration">Fixed duration</option></select></label><label class="field"><span>Aggregation</span><select id="phase-aggregation"><option value="median">Median</option><option value="mean">Mean</option></select></label></div>
+          <div class="two-column"><label class="field"><span>Window</span><select id="window-mode"><option value="fraction">Fraction</option><option value="fixed_duration">Fixed duration</option></select></label><label class="field"><span>Aggregation</span><select id="phase-aggregation"><option value="median">Median</option><option value="mean">Mean</option></select></label></div>
           <div class="two-column"><label class="field"><span>Fraction</span><input id="window-fraction" type="number" value="0.65" min="0" max="1" step="0.001"></label><label class="field"><span>Duration / s</span><input id="window-duration" type="number" value="0.1" min="0" step="any"></label></div>
         </div>
         </div>
@@ -184,9 +194,11 @@
           <button class="secondary-button compact-button" id="counts-export" type="button" disabled>Counts CSV</button>
         </div>
         <div id="reconstruction-summary" class="summary empty">No reconstruction yet.</div>
+        <button id="continue-analysis" class="primary-button" disabled>Continue to Map Analysis →</button>
       </aside>
       <section class="workspace reconstruction-workspace">
-        <div class="workspace-heading"><div><p class="eyebrow">Interactive registration</p><h2>Timing + Reconstruction</h2></div><div id="reconstruction-status" class="status">Drag YA/YB/XA/XB or edit values.</div></div>
+        <div class="workspace-heading"><h2>Reconstruction</h2><div id="reconstruction-status" class="status">Drag YA/YB/XA/XB or edit values.</div></div>
+        <div class="quality-panel" id="quality" aria-label="Reconstruction quality" hidden></div>
         <div class="plot-toolbar">
           <button id="registration-autoscale" type="button">Autoscale</button>
           <button id="registration-reset-x" type="button">Full X</button>
@@ -195,9 +207,9 @@
             <button id="registration-apply-axes" type="button">Apply axes</button>
           </div></details>
           <div id="gap-nav" hidden>
-            <button type="button" id="inspect-gaps" aria-pressed="false">Inspect gaps</button>
+            <button type="button" id="inspect-gaps" aria-pressed="false">Locate missing</button>
             <button type="button" id="gap-prev" hidden aria-label="Previous missing pixel">‹</button>
-            <button type="button" id="gap-next" hidden aria-label="Next missing pixel">›</button>
+            <button type="button" id="gap-next" hidden aria-label="Inspect next missing pixel">Next ›</button>
             <button type="button" id="gap-row" hidden>Missing line</button>
           </div>
           <span id="registration-hint" class="toolbar-hint">Drag YA/YB/XA/XB · wheel zoom · drag empty area pan</span>
@@ -223,6 +235,7 @@
             </select>
           </label>
           <button type="button" id="gap-widen" hidden title="Recalculate every pixel using 100% of each point period. This can include transitions.">Use full windows</button>
+          <label class="missing-label" title="Color for pixels without a measured value"><input id="missing-color" type="color" value="#f6ad55">Missing</label>
           <span class="map-nav-hint" id="map-hint">Wheel zoom · drag pan · double-click reset</span>
         </div>
         <div class="map-grid">
@@ -276,7 +289,14 @@
       </aside>
       <section class="workspace">
         <div class="workspace-heading"><div><p class="eyebrow">Processed scientific values</p><h2>Map Analysis</h2></div><div id="analysis-status" class="status">Processing follows reconstruction.</div></div>
-        <div class="map-view-toolbar"><button id="reset-analysis-map" type="button">Reset map view</button><div class="map-render-toggle" role="group" aria-label="Map rendering"><span>View</span><button id="analysis-view-pixel" class="active" type="button" aria-pressed="true">Pixel</button><button id="analysis-view-smooth" type="button" aria-pressed="false">Smooth</button></div><span class="map-nav-hint">Wheel zoom · drag pan · double-click reset</span></div>
+        <div id="analysis-quality" class="quality-panel" hidden></div>
+        <div id="log-recovery" hidden role="status"><span id="log-explanation"></span>
+          <button type="button" id="recover-absolute">Use absolute values</button>
+          <button type="button" id="recover-linear">Return to linear</button>
+        </div>
+        <div class="map-view-toolbar"><button id="reset-analysis-map" type="button">Reset map view</button><div class="map-render-toggle" role="group" aria-label="Map rendering"><span>View</span><button id="analysis-view-pixel" class="active" type="button" aria-pressed="true">Pixel</button><button id="analysis-view-smooth" type="button" aria-pressed="false">Smooth</button></div><label class="missing-label" title="Color for missing and invalid pixels"><input id="analysis-missing-color" type="color" value="#f6ad55">Missing</label>
+        <span class="map-nav-hint">Hover to read · click to trace · wheel to zoom</span></div>
+        <div id="analysis-tools"></div>
         <div class="map-grid analysis-grid">
           <div class="map-card square-map"><h3 id="processed-map-title">Processed map</h3><canvas id="processed-map-canvas"></canvas><div id="processed-map-empty" class="empty-overlay">No processed map yet.</div></div>
           <div class="map-card square-map distribution-card"><h3 id="histogram-title">Value distribution</h3><canvas id="histogram-canvas"></canvas><div id="histogram-empty" class="empty-overlay">No distribution yet.</div></div>
@@ -286,6 +306,8 @@
   </main>
 
   <script src="src/shared.js"></script><script src="src/display_units.js"></script><script src="src/csv.js"></script><script src="src/importing.js"></script><script src="src/preparation.js"></script>
-  <script src="src/reconstruction.js"></script><script src="src/continuous.js"></script><script src="src/coverage.js"></script><script src="src/processing.js"></script><script src="src/project.js"></script><script src="src/plotting.js"></script><script src="src/interactive_plot.js"></script><script src="src/registration.js"></script><script src="src/line_registration.js"></script><script src="src/line_controls.js"></script><script src="src/exporting.js"></script><script src="src/app.js"></script>
+  <script src="src/reconstruction.js"></script><script src="src/continuous.js"></script><script src="src/coverage.js"></script><script src="src/processing.js"></script><script src="src/project.js"></script><script src="src/plotting.js"></script><script src="src/interactive_plot.js"></script><script src="src/registration.js"></script><script src="src/line_registration.js"></script><script src="src/line_controls.js"></script><script src="src/exporting.js"></script><script src="src/inspection.js"></script>
+  <script src="src/registration_tools.js"></script><script src="src/analysis_tools.js"></script><script src="src/figure_export.js"></script>
+  <script src="src/app.js"></script>
 </body>
 </html>
