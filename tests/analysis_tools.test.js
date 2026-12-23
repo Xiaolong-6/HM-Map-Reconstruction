@@ -66,3 +66,34 @@ test("histogram range highlights measured finite values including both endpoints
   assert.ok(tools.inRange(map,values,1,[2,2]));
   assert.deepEqual(values,snapshot);
 });
+
+test("comparison uses acquisition indices, measured zeros and signed engineering-unit changes",()=>{
+  const raw={...map,values:Float64Array.from(values,v=>v*1e-6)};
+  const processed={values:Float64Array.from(raw.values,v=>v+2.25e-6),is_dimensionless:false};
+  const current={unit:"µA",label:"Current",scale:1e6};
+  const at=(row,col)=>tools.comparisonReadout(raw,processed,{row,col},current,current);
+  assert.equal(at(1,3),"Row 2 · Col 4 · 2 samples · Before -1 µA · After 1.25 µA · Δ 2.25 µA");
+  assert.match(at(1,0),/Before 0 µA/);
+  assert.match(at(0,3),/No samples/);
+  processed.values[0]=NaN;
+  assert.equal(at(0,0),"Row 1 · Col 1 · 1 sample · Before 1 µA · After excluded by processing");
+});
+
+test("comparison never subtracts log or normalized data, even for an unlabeled input",()=>{
+  const raw={...map,values};
+  const processed={values:Float64Array.from(values,v=>Math.log10(Math.abs(v))),is_dimensionless:true};
+  const unit={unit:"",label:"Signal",scale:1},target={...unit,label:"log10(|Signal|)"};
+  assert.equal(tools.comparisonReadout(raw,processed,{row:0,col:1},unit,target),
+    "Row 1 · Col 2 · 1 sample · Before 2 · After 0.30103 (log10(|Signal|))");
+  assert.deepEqual(values,snapshot);
+});
+
+test("paired cursor moves in screen directions and stays on the map across Flip Y",()=>{
+  const cell={row:1,col:0};
+  assert.deepEqual(tools.stepPixel(cell,"ArrowUp",map,false),{row:0,col:0});
+  assert.deepEqual(tools.stepPixel(cell,"ArrowUp",map,true),{row:2,col:0});
+  assert.deepEqual(tools.stepPixel(cell,"ArrowDown",map,true),{row:0,col:0});
+  assert.deepEqual(tools.stepPixel(cell,"ArrowLeft",map,true),cell);
+  assert.deepEqual(tools.stepPixel(cell,"ArrowRight",map,true),{row:1,col:1});
+  assert.deepEqual(tools.stepPixel({row:2,col:3},"ArrowRight",map,false),{row:2,col:3});
+});

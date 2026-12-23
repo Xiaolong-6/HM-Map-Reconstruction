@@ -197,9 +197,11 @@ await waitFor(
   "application boot"
 );
 
+await waitFor('document.getElementById("welcome-data").clientWidth>0 && !document.getElementById("open-data-button").clientWidth', "one set of welcome actions");
+await screenshot("00-welcome");
 const pickerButtonContract = await evaluate(`(() => {
   const input=document.getElementById("csv-file");
-  const button=document.getElementById("open-data-button");
+  const button=document.getElementById("welcome-data");
   let calls=0;
   const original=input.click;
   input.click=()=>{calls+=1;};
@@ -751,6 +753,65 @@ const detail = 'document.getElementById("gap-detail").textContent';
 if (!(await evaluate(detail)).includes("Row 1 · Col 2 · [100.025 s, 100.05 s) · No timestamp in this window. Previous 100 s · Next 100.05 s.")) {
   throw new Error("Missing pixel bracket did not match the recorded samples.");
 }
+// A 5 ms translation admits 100.05 s to this 25 ms window without
+// inserting a reading or changing the committed map.
+const frozenLine = JSON.stringify(await evaluate(lineState));
+const applied = '!document.getElementById("px-apply").disabled';
+await setValue("px-ms",5);
+await waitFor(applied+' && document.getElementById("px-trial-count").textContent==="1"', "continuous timing preview");
+if (JSON.stringify(await evaluate(lineState))!==frozenLine ||
+    !await evaluate('document.getElementById("px-count").textContent==="0" && document.querySelector("#stage-3 .control-panel").inert')) {
+  throw new Error("A proposed shift leaked into the measured reconstruction.");
+}
+await layoutContract(3);
+await screenshot("05-timing-preview");
+for(const [width,height] of [[1366,768],[1024,768],[390,844],[1600,900]]) {
+  await command("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:false});
+  await sleep(140);
+  const clipped=await evaluate(`(() => {
+    const stage=document.getElementById("stage-3");
+    const panel=document.getElementById("pixel-inspector");
+    const plot=document.getElementById("px-plot");
+    const area=stage.querySelector(".workspace");
+    return [document.body,stage,panel,plot,area,document.querySelector(".topbar"),document.getElementById("px-apply")].filter(
+      n=>!n.clientWidth || n.scrollWidth>n.clientWidth+1 || n.getBoundingClientRect().right>innerWidth+1 ||
+          (getComputedStyle(n).overflowY==="hidden" && n.scrollHeight>n.clientHeight+1)
+    ).map(n=>[n.id || n.className,n.clientWidth,n.scrollWidth,n.clientHeight,n.scrollHeight,n.getBoundingClientRect().right]);
+  })()`);
+  if(clipped.length) throw new Error("Clipped timing tools at "+width+"px "+JSON.stringify(clipped));
+  if(width===1366){
+    if(!await evaluate('[...document.querySelectorAll("#file-context strong")].every(n=>n.scrollWidth<=n.clientWidth+1)')){
+      throw new Error("The long file name truncated the signal or map dimensions.");
+    }
+    await screenshot("07-laptop");
+  }
+}
+// During a rapid drag the last painted trial is visible but cannot be committed.
+if(!await evaluate(`(() => {
+  const slider=document.getElementById("px-slider");
+  for(const shift of [10,15,-20]) {
+    slider.value=shift;
+    slider.dispatchEvent(new Event("input",{bubbles:true}));
+    if(!document.getElementById("px-apply").disabled) return false;
+  }
+  return true;
+})()`))throw new Error("Stale preview could be applied during drag.");
+await waitFor(applied+' && document.getElementById("px-ms").valueAsNumber===-5', "latest shift after rapid drag");
+await command("Input.dispatchKeyEvent",{type:"keyDown",key:"Escape",code:"Escape"});
+await command("Input.dispatchKeyEvent",{type:"keyUp",key:"Escape",code:"Escape"});
+await waitFor('document.getElementById("px-apply").disabled && !document.getElementById("pixel-inspector").hidden && !document.querySelector("#stage-3 .control-panel").inert', "Escape discards the trial but keeps the pixel");
+if(JSON.stringify(await evaluate(lineState))!==frozenLine)throw new Error("Escape changed the committed reconstruction.");
+await setValue("px-ms",5);
+await waitFor(applied, "renew timing preview");
+await click("px-discard");
+await setValue("px-slider",20);
+await waitFor(applied, "second timing preview");
+await click("px-apply");
+await waitFor('window.MapReconstructionWeb.appState.reconstructionParams.start_s===100.005 && document.getElementById("px-count").textContent==="1"', "apply time shift at pinned pixel");
+await click("registration-undo");
+await waitFor('window.MapReconstructionWeb.appState.reconstructionParams.start_s===100', "undo shifted continuous registration");
+if(JSON.stringify(await evaluate(lineState))!==frozenLine)throw new Error("Undo left a changed registration.");
+await click("inspect-gaps");
 await click("gap-next");
 if (!(await evaluate(detail)).includes("Row 1 · Col 4")) throw new Error("Gap navigation failed.");
 await click("gap-row");
@@ -829,6 +890,25 @@ await waitFor('!document.getElementById("pixel-tip").hidden && document.getEleme
 await dragBetween(measuredPoint,measuredPoint);
 await waitFor(detail+'.includes("Row 1 · Col 2") && '+detail+'.includes("Median") && '+detail+'.includes("Std 0")',
   "one-sample statistics and trace");
+await command("Input.dispatchKeyEvent",{type:"keyDown",key:"ArrowRight",code:"ArrowRight"});
+await command("Input.dispatchKeyEvent",{type:"keyUp",key:"ArrowRight",code:"ArrowRight"});
+await waitFor(detail+'.includes("Row 1 · Col 3")', "keyboard pixel selection");
+const originalStep = JSON.stringify(await evaluate(lineState));
+await setValue("px-ms",5);
+await waitFor(applied,"step preview");
+await click("px-apply");
+await waitFor('document.getElementById("row-a").valueAsNumber===1.005 && document.getElementById("row-b").valueAsNumber===11.005',
+  "shift both step anchors");
+await command("Input.dispatchKeyEvent",{type:"keyDown",key:"z",code:"KeyZ",modifiers:2});
+await command("Input.dispatchKeyEvent",{type:"keyUp",key:"z",code:"KeyZ"});
+await waitFor('window.MapReconstructionWeb.appState.reconstructionParams.row_a_s===1', "undo the anchor pair");
+if(JSON.stringify(await evaluate(lineState))!==originalStep)throw new Error("Step undo failed.");
+await click("open-inspector");
+await setValue("px-ms",500);
+await waitFor('document.getElementById("px-apply").disabled && document.getElementById("px-note").textContent.includes("within")', "invalid time shift");
+await click("px-discard");
+await click("px-trace-mode");
+await waitFor('document.getElementById("registration-trace-canvas").clientHeight>100', "return to full trace tools");
 await click("inspect-gaps");
 await click("step-advanced");
 await click("step-basic");
@@ -874,6 +954,16 @@ for(const mode of ["horizontal","vertical"]) {
 }
 await activateTool("compare");
 await waitFor('document.querySelector(".at-comparing")!==null',"before / after view");
+await click("at-lock");
+await waitFor('document.getElementById("at-results").textContent.includes("Before") && document.getElementById("at-results").textContent.includes("After")', "linked pixel comparison");
+await click("at-scale");
+await waitFor('document.getElementById("at-scale").getAttribute("aria-pressed")==="true"', "use the same display scale");
+await setValue("theme-select","dark","change");
+await screenshot("06-linked-analysis");
+await click("at-trace");
+await waitFor('window.MapReconstructionWeb.appState.activeStage===3 && !document.getElementById("pixel-inspector").hidden', "trace the pinned selection");
+await click("continue-analysis");
+await setValue("theme-select","light","change");
 await click("at-reset");
 await evaluate('document.querySelector("#stage-4 .compact-details summary").click()');
 await click("export-figure-button");
@@ -903,5 +993,7 @@ console.log(JSON.stringify({
   continuousProjectRoundTrip: true,
   gapInspectionAndRecovery: true,
   pixelTraceRoiAndFigures: true,
-  screenshots: ["01-import-data","02-signal-preparation","03-reconstruction","04-map-analysis"],
+  timingPreviewAndUndo: true,
+  linkedMapComparison: true,
+  screenshots: ["00-welcome","01-import-data","02-signal-preparation","03-reconstruction","04-map-analysis","05-timing-preview","06-linked-analysis","07-laptop"],
 }, null, 2));

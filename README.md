@@ -19,9 +19,13 @@ The application is organized as four independent scientific stages:
 
 Raw imported data remains authoritative. Display controls do not mutate stored scientific arrays.
 
-## Inspecting a reconstruction (v0.3.0)
+## Inspecting a reconstruction (v0.4.0)
 
 Hover over a pixel to read its value and count. Click it to see the contributing timestamps, a crosshair on both maps and statistics for the prepared readings. **Locate missing** follows actual zero-count windows. **Max raw gap** locates the longest interval between any two recording timestamps, including pauses and return motion.
+
+Use the arrow keys to inspect adjacent pixels. **Shift all rows** previews a global timing change on the original samples. The maps share one color scale and the selected pixel stays pinned. **Apply shift** commits one undoable edit. Increasing coverage alone does not establish correct registration.
+
+In **Map Analysis → Before / after**, pin a pixel on either map, compare both readings and use **Trace to source** to return to its sampling interval. Choose **Light**, **Dark** or **System** in the header. On desktop, drag the panel divider to resize the controls.
 
 In Step mode, switch between linked **Basic** and **Advanced** timing or compare sampling windows. Both modes support a draggable time overview, view history and undo for registration changes. In Map Analysis, inspect regions, line profiles, histogram selections and before/after views. Export a figure in PNG, SVG or TIFF from the measured grid. See the [user guide](docs/USER_GUIDE.md).
 

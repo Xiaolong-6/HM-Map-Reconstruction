@@ -73,6 +73,30 @@
     return map.sample_counts[i]>0 && Number.isFinite(values[i]) && values[i]>=range[0] && values[i]<=range[1];
   }
 
+  // Both maps are indexed in acquisition coordinates. Read the underlying
+  // pixels even when the displayed colors are smoothed or clipped.
+  function comparable(processed,raw,display) {
+    return !processed.is_dimensionless && raw.unit===display.unit && raw.scale===display.scale;
+  }
+
+  function comparisonReadout(map,processed,cell,raw,display) {
+    const {row,col}=cell,i=row*map.cols+col,n=map.sample_counts[i];
+    const prefix="Row "+(row+1)+" · Col "+(col+1)+" · ";
+    if(!n)return prefix+"No samples in the reconstruction window";
+    const before=map.values[i],after=processed.values[i];
+    const value=(x,d)=>fmt(x*d.scale)+(d.unit?" "+d.unit:"");
+    const pair=prefix+n+(n===1?" sample":" samples")+" · Before "+value(before,raw)+" · After ";
+    if(!Number.isFinite(after))return pair+"excluded by processing";
+    if(!comparable(processed,raw,display))return pair+value(after,display)+" ("+display.label+")";
+    return pair+value(after,display)+" · Δ "+value(after-before,display);
+  }
+
+  function stepPixel(cell,key,map,flip) {
+    const dy=(key==="ArrowDown"?1:key==="ArrowUp"?-1:0)*(flip?-1:1);
+    const dx=key==="ArrowRight"?1:key==="ArrowLeft"?-1:0;
+    return {row:clamp(cell.row+dy,0,map.rows-1),col:clamp(cell.col+dx,0,map.cols-1)};
+  }
+
   // Draw independent segments to preserve missing bins and isolated readings.
   function drawProfile(canvas,line,horizontal,extent,unit,display) {
     const ctx=api.plotting.clearCanvas(canvas);
@@ -137,10 +161,10 @@
     horizontal:"Click or drag on the map to select a row. The profile follows increasing column number.",
     vertical:"Click or drag on the map to select a column. The profile follows increasing row number.",
     brush:"Drag across the histogram. Matching pixels appear in gold. Values and counts stay unchanged.",
-    compare:"Before shows the reconstructed map. Zoom or pan either view. Each color bar shows its own limits."
+    compare:"Click either map to pin a pixel. Arrow keys move it."
   };
 
-  function create({state,controller,displayUnit,rawDisplayUnit,mapOptions}) {
+  function create({state,controller,displayUnit,rawDisplayUnit,mapOptions,getSelection}) {
     const get=id=>document.getElementById(id);
     const host=get("analysis-tools"), mapCanvas=controller.canvas, hist=get("histogram-canvas");
     const grid=mapCanvas.closest(".analysis-grid"), right=hist.parentElement;
@@ -166,6 +190,11 @@
           <button type="button" id="at-undo">Undo point</button></span>
         <label id="at-index-box" hidden><span id="at-direction"></span>
           <input type="number" id="at-index" min="1" step="1"></label>
+        <span class="at-group" id="at-compare-tools" hidden>
+          <button type="button" id="at-lock" aria-pressed="false">Pin pixel</button>
+          <button type="button" id="at-trace">Trace to source</button>
+          <button type="button" id="at-scale" aria-pressed="false" title="Use processed color limits for both maps. Values beyond the limits saturate.">Match After scale</button>
+        </span>
         <span id="at-help"></span>
       </div>
       <div id="at-results" role="status" hidden></div>`;
@@ -182,15 +211,79 @@
     const title=document.createElement("h3");
     title.className="at-title";right.appendChild(title);
     const before=new api.interactivePlot.HeatmapController(alt,{
-      onViewChange:view=>{ if(mode==="compare")controller.setView(view,false); }
+      onViewChange:view=>{ if(mode==="compare")controller.setView(view,false); },
+      onCellClick:pin
     });
     let mode="pan",points=[],closed=false,shape=null,index=0,range=null,drag=null;
     let source=null,revision=null,frame=0;
+    let cell=null,pinned=false,matchScale=false,lastSelection=null,lastFlip=false;
     const buttons=host.querySelectorAll("button[data-at]");
     const isProfile=()=>mode==="horizontal"||mode==="vertical";
     const isShape=()=>mode==="rectangle"||mode==="circle"||mode==="polygon";
     const ready=()=>state.activeStage===4 && !!controller.values && !!state.processed && !!state.reconstruction;
     const summary=get("at-results");
+    const trace=controller.options.onCellClick;
+    const lock=get("at-lock"), scale=get("at-scale");
+    controller.options.onCellClick=(r,c)=>mode==="compare"?pin(r,c):trace(r,c);
+
+    function pin(row,col) {
+      cell={row,col};
+      pinned=true;
+      const v=controller._viewport();
+      const x=col+0.5,y=state.flipY?v.rows-row-0.5:row+0.5;
+      if(x<v.xMin||x>v.xMax||y<v.yMin||y>v.yMax){
+        const dx=(v.xMax-v.xMin)/2,dy=(v.yMax-v.yMin)/2;
+        controller.setView({xMin:x-dx,xMax:x+dx,yMin:y-dy,yMax:y+dy});
+      }
+      compareDraw(controller._viewport());
+    }
+
+    function compareDraw(v) {
+      if(!cell || !v || !ready())return;
+      for(const [canvas,view] of [[overlay,v],[brushOverlay,before._viewport()]]){
+        api.plotting.clearCanvas(canvas);
+        api.inspection.crosshair(canvas,view,cell,state.flipY);
+      }
+      lock.setAttribute("aria-pressed",String(pinned));
+      lock.textContent=pinned?"Unpin pixel":"Pin pixel";
+      const readout=comparisonReadout(state.reconstruction,state.processed,cell,rawDisplayUnit(),displayUnit());
+      if(summary.textContent!==readout)summary.textContent=readout;
+    }
+
+    for(const plot of [controller,before]) {
+      const canvas=plot.canvas;
+      canvas.addEventListener("pointermove",event=>{
+        if(mode!=="compare" || !ready() || event.buttons || plot.drag)return;
+        // Suppress the processed-only hover label while reading both maps.
+        event.stopImmediatePropagation();
+        const hit=plot.cellAt(event),tip=get("pixel-tip");
+        tip.hidden=true;
+        if(!hit)return;
+        if(!pinned && (hit.row!==cell.row || hit.col!==cell.col)){
+          cell=hit;
+          compareDraw(controller._viewport());
+        }
+        if(canvas.parentElement.classList.contains("expanded")){
+          tip.textContent=comparisonReadout(state.reconstruction,state.processed,hit,rawDisplayUnit(),displayUnit()).replaceAll(" · ","\n");
+          tip.hidden=false;
+          tip.style.left=clamp(event.clientX+15,6,innerWidth-tip.offsetWidth-6)+"px";
+          tip.style.top=clamp(event.clientY+15,6,innerHeight-tip.offsetHeight-6)+"px";
+        }
+      },true);
+      canvas.addEventListener("pointerleave",()=>{get("pixel-tip").hidden=true;});
+      canvas.addEventListener("pointerdown",()=>{
+        if(mode==="compare"){get("pixel-tip").hidden=true;canvas.focus({preventScroll:true});}
+      },true);
+      canvas.addEventListener("keydown",event=>{
+        if(mode!=="compare" || !ready() || !cell)return;
+        if(event.key==="Enter"){event.preventDefault();trace(cell.row,cell.col);return;}
+        if(!["ArrowUp","ArrowLeft","ArrowRight","ArrowDown"].includes(event.key))return;
+        event.preventDefault();
+        get("pixel-tip").hidden=true;
+        const next=stepPixel(cell,event.key,state.reconstruction,state.flipY);
+        pin(next.row,next.col);
+      });
+    }
 
     function tools() {
       const distribution=state.histogram?.shown_count>0;
@@ -212,21 +305,43 @@
       right.classList.toggle("at-alternate",profileOn||compare);
       mapCanvas.classList.toggle("at-selecting",isShape()||profileOn);
       hist.classList.toggle("at-selecting",!!distribution);
-      brushOverlay.hidden=mode!=="brush";
-      overlay.hidden=!(profileOn || isShape() || mode==="brush");
+      brushOverlay.hidden=mode!=="brush"&&!compare;
+      overlay.hidden=!(profileOn || isShape() || mode==="brush" || compare);
       alt.hidden=title.hidden=!(profileOn||compare);
+      get("at-compare-tools").hidden=!compare;
+      for(const canvas of [mapCanvas,alt]){
+        if(compare)canvas.tabIndex=0;
+        else canvas.removeAttribute("tabindex");
+      }
+      alt.setAttribute("aria-hidden",String(!compare));
       if(compare){
         const d=rawDisplayUnit();
+        alt.setAttribute("aria-label","Before processing. Arrow keys select a pixel. Enter traces the source.");
+        mapCanvas.setAttribute("aria-label","After processing. Arrow keys select a pixel. Enter traces the source.");
+        scale.hidden=!comparable(state.processed,d,displayUnit());
+        if(scale.hidden)matchScale=false;
+        scale.setAttribute("aria-pressed",String(matchScale));
+        get("at-help").textContent=help.compare+(matchScale?" Colors clip at After limits.":" Independent color limits.");
         title.textContent="Before · Reconstructed"+(d.unit?" ("+d.unit+")":"");
-        before.setData(state.reconstruction.values,controller.rows,controller.cols,mapOptions(d,null));
-      }
+        before.setData(state.reconstruction.values,controller.rows,controller.cols,mapOptions(d,matchScale?state.colorLimits:null));
+      }else mapCanvas.setAttribute("aria-label","Processed map");
       // Reserve a result line before a drag so the map stays under the pointer.
-      summary.hidden=mode==="pan"||compare;
+      summary.hidden=mode==="pan";
     }
 
     function choose(next) {
       mode=next;
       points=[];closed=false;shape=null;range=null;drag=null;
+      if(mode==="compare"){
+        const v=controller._viewport(),selected=getSelection?.();
+        lastSelection=selected;
+        lastFlip=state.flipY;
+        const displayRow=Math.floor((v.yMin+v.yMax)/2);
+        pinned=selected?.row!=null && selected.col!=null;
+        cell=pinned?{row:selected.row,col:selected.col}:
+          {row:state.flipY?v.rows-1-displayRow:displayRow,col:Math.floor((v.xMin+v.xMax)/2)};
+        get("pixel-tip").hidden=true;
+      }
       if(isProfile()){
         const v=controller._viewport();
         const mid=(v.yMin+v.yMax)/2;
@@ -234,6 +349,7 @@
       }
       tools();
       refresh();
+      if(mode==="compare" && pinned)pin(cell.row,cell.col);
     }
     function finish() {
       if(mode!=="polygon" || points.length<3)return;
@@ -247,6 +363,13 @@
       if(button.id==="at-reset")choose("pan");
       if(button.id==="at-finish")finish();
       if(button.id==="at-undo"){points.pop();refresh();}
+      if(button===scale){matchScale=!matchScale;tools();refresh();}
+      if(button===lock){
+        pinned=!pinned;
+        compareDraw(controller._viewport());
+        mapCanvas.focus({preventScroll:true});
+      }
+      if(button.id==="at-trace")trace(cell.row,cell.col);
     });
     get("at-index").addEventListener("change",event=>{
       const input=event.currentTarget;
@@ -288,7 +411,7 @@
 
     function overlayDraw(v) {
       if(!v||!ready()||state.reconstruction!==source)return;
-      if(mode==="compare"){before.setView(v,false);return;}
+      if(mode==="compare"){before.setView(v,false);compareDraw(v);return;}
       if(overlay.hidden)return;
       const ctx=api.plotting.clearCanvas(overlay);
       if(mode==="brush"){brush(ctx,v);return;}
@@ -459,9 +582,11 @@
       if(source!==state.reconstruction){
         source=state.reconstruction;
         points=[];closed=false;shape=null;range=null;drag=null;mode="pan";
+        cell=null;pinned=false;matchScale=false;
       }
       if(!ready()){
         host.hidden=overlay.hidden=brushOverlay.hidden=alt.hidden=title.hidden=true;
+        for(const canvas of [mapCanvas,alt])canvas.removeAttribute("tabindex");
         grid.classList.remove("at-comparing");
         right.classList.remove("at-alternate");
         if(!state.reconstruction)before.clear();
@@ -473,10 +598,19 @@
       }
       if(mode==="brush"&&!state.histogram?.shown_count)mode="pan";
       tools();refresh();
+      if(mode==="compare"){
+        // Follow a newly inspected reconstruction pixel when returning from
+        // Step 3, but keep a local pin across ordinary processing changes.
+        const selected=getSelection?.();
+        if(selected!==lastSelection && selected?.row!=null && selected.col!=null)pin(selected.row,selected.col);
+        else if(pinned && state.flipY!==lastFlip)pin(cell.row,cell.col);
+        lastSelection=selected;
+        lastFlip=state.flipY;
+      }
     }
 
     return Object.freeze({render});
   }
 
-  api.analysisTools=Object.freeze({create,pointAt,shapeFor,statistics,profile,inRange});
+  api.analysisTools=Object.freeze({create,pointAt,shapeFor,statistics,profile,inRange,comparisonReadout,stepPixel});
 })(typeof window!=="undefined"?window:globalThis);

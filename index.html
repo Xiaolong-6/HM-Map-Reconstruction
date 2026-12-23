@@ -9,7 +9,7 @@
 <body>
   <div class="topbar">
   <nav class="workflow" aria-label="Map Reconstruction workflow">
-    <button class="stage-button active" data-stage="1">1 <span>Import Data</span></button>
+    <button class="stage-button active" data-stage="1" aria-current="step">1 <span>Import Data</span></button>
     <button class="stage-button" data-stage="2" disabled>2 <span>Signal Preparation</span></button>
     <button class="stage-button" data-stage="3" disabled>3 <span>Reconstruction</span></button>
     <button class="stage-button" data-stage="4" disabled>4 <span>Map Analysis</span></button>
@@ -52,7 +52,11 @@
         <details><summary>Source metadata</summary><pre id="metadata-view">{}</pre></details>
       </aside>
       <section class="workspace">
-        <div class="workspace-heading"><div><p class="eyebrow">Input</p><h2>Data preview</h2></div><div id="import-status" class="status">Open a data file or project.</div></div>
+        <div class="workspace-heading">
+          <h2 id="import-title">Data preview</h2>
+          <h2 id="welcome-title">HM Map Reconstruction <span id="app-version"></span></h2>
+          <div id="import-status" class="status" role="status">Files are processed locally in your browser.</div>
+        </div>
         <div id="import-trace" hidden>
           <div class="panel-inline-heading"><h3 id="import-trace-label">Raw signal</h3><span id="import-span"></span></div>
           <canvas id="import-canvas" aria-label="Raw signal overview"></canvas>
@@ -197,33 +201,20 @@
         <button id="continue-analysis" class="primary-button" disabled>Continue to Map Analysis →</button>
       </aside>
       <section class="workspace reconstruction-workspace">
-        <div class="workspace-heading"><h2>Reconstruction</h2><div id="reconstruction-status" class="status">Drag YA/YB/XA/XB or edit values.</div></div>
+        <div class="workspace-heading">
+          <h2>Reconstruction</h2>
+          <div id="reconstruction-status" class="status">Drag YA/YB/XA/XB or edit values.</div>
+          <div id="preview-status" class="status warn" role="status" hidden>Timing preview · Leaving discards this shift</div>
+        </div>
         <div class="quality-panel" id="quality" aria-label="Reconstruction quality" hidden></div>
-        <div class="plot-toolbar">
-          <button id="registration-autoscale" type="button">Autoscale</button>
-          <button id="registration-reset-x" type="button">Full X</button>
-          <details class="axis-menu"><summary>Axes</summary><div class="axis-menu-body">
-            <div class="axis-grid"><label>X min<input id="registration-x-min" type="number" step="any"></label><label>X max<input id="registration-x-max" type="number" step="any"></label><label>Y min<input id="registration-y-min" type="number" step="any"></label><label>Y max<input id="registration-y-max" type="number" step="any"></label></div>
-            <button id="registration-apply-axes" type="button">Apply axes</button>
-          </div></details>
+        <div class="map-view-toolbar">
           <div id="gap-nav" hidden>
             <button type="button" id="inspect-gaps" aria-pressed="false">Locate missing</button>
             <button type="button" id="gap-prev" hidden aria-label="Previous missing pixel">‹</button>
             <button type="button" id="gap-next" hidden aria-label="Inspect next missing pixel">Next ›</button>
             <button type="button" id="gap-row" hidden>Missing line</button>
           </div>
-          <span id="registration-hint" class="toolbar-hint">Drag YA/YB/XA/XB · wheel zoom · drag empty area pan</span>
-          <div id="gap-detail" hidden aria-live="polite"></div>
-        </div>
-        <div class="legend marker-legend" id="line-legend" hidden>
-          <span><i style="--legend:#10b981"></i>Forward</span>
-          <span><i style="--legend:#64748b"></i>Flyback / idle</span>
-          <span><i style="--legend:#ea580c"></i>Missing bins · top tick for partial line</span>
-          <span id="line-selection"></span>
-        </div>
-        <div class="legend marker-legend" id="step-legend"><button id="legend-row-a" class="legend-toggle" type="button" aria-pressed="true"><i style="--legend:#2563eb"></i>YA</button><button id="legend-row-b" class="legend-toggle" type="button" aria-pressed="true"><i style="--legend:#7c3aed"></i>YB</button><button id="legend-point-a" class="legend-toggle" type="button" aria-pressed="true"><i style="--legend:#059669"></i>XA</button><button id="legend-point-b" class="legend-toggle" type="button" aria-pressed="true"><i style="--legend:#dc2626"></i>XB</button></div>
-        <div class="plot-card registration-trace-card"><canvas id="registration-trace-canvas" aria-label="Registration trace"></canvas><div id="registration-trace-empty" class="empty-overlay">Prepare a signal first.</div></div>
-        <div class="map-view-toolbar">
+          <button id="open-inspector" type="button" disabled title="Inspect a pixel at the center of the visible map">Inspect pixel</button>
           <button id="reset-reconstruction-maps" type="button">Reset map view</button>
           <div class="map-render-toggle" role="group" aria-label="Map rendering"><span>View</span><button id="reconstruction-view-pixel" class="active" type="button" aria-pressed="true">Pixel</button><button id="reconstruction-view-smooth" type="button" aria-pressed="false">Smooth</button></div>
           <label id="gap-tools" hidden title="Linear interpolation inside one row for display only. Counts, analysis and exports always use measured data.">Gaps
@@ -239,8 +230,65 @@
           <span class="map-nav-hint" id="map-hint">Wheel zoom · drag pan · double-click reset</span>
         </div>
         <div class="map-grid">
-          <div class="map-card square-map"><h3 id="raw-map-title">Reconstructed values</h3><canvas id="map-canvas"></canvas><div id="map-empty" class="empty-overlay">No map yet.</div></div>
-          <div class="map-card square-map"><h3>Samples / pixel</h3><canvas id="count-canvas"></canvas><div id="count-empty" class="empty-overlay">No sample counts yet.</div></div>
+          <div class="map-card square-map"><h3 id="raw-map-title">Reconstructed values</h3><canvas id="map-canvas" tabindex="0" aria-label="Reconstructed signal. Enter to inspect, arrow keys to select adjacent pixels."></canvas><div id="map-empty" class="empty-overlay">No map yet.</div></div>
+          <div class="map-card square-map"><h3 id="count-map-title">Samples / pixel</h3><canvas id="count-canvas" tabindex="0" aria-label="Sample counts. Enter to inspect, arrow keys to select adjacent pixels."></canvas><div id="count-empty" class="empty-overlay">No sample counts yet.</div></div>
+          <section id="pixel-inspector" aria-label="Pixel inspector" hidden>
+            <div class="px-heading"><h3>Pixel inspector</h3><span id="px-aggregate"></span></div>
+            <div class="px-location">
+              <label>Row <input id="px-row" type="number" min="1" step="1"></label>
+              <label>Column <input id="px-col" type="number" min="1" step="1"></label>
+            </div>
+            <table aria-label="Original and preview readings">
+              <thead><tr><th></th><th>Original</th><th>Preview</th></tr></thead>
+              <tbody>
+                <tr><th>Samples</th><td id="px-count"></td><td id="px-trial-count"></td></tr>
+                <tr><th id="px-unit">Value</th><td id="px-value"></td><td id="px-trial-value"></td></tr>
+                <tr><th>Missing</th><td id="px-empty"></td><td id="px-trial-empty"></td></tr>
+              </tbody>
+            </table>
+            <div id="px-note" role="status"></div>
+            <div class="px-shift">
+              <label for="px-ms">Shift all rows (ms)</label>
+              <input id="px-ms" type="number" step="any" value="0">
+            </div>
+            <input id="px-slider" aria-label="Shift all rows by up to half a pixel period" type="range" min="-50" max="50" value="0" step="1">
+            <div class="px-buttons">
+              <button id="px-discard" type="button" disabled>Discard</button>
+              <button id="px-apply" type="button" disabled>Apply shift</button>
+            </div>
+          </section>
+        </div>
+        <div id="inspect-readout" hidden>
+          <button id="px-trace-mode" type="button" aria-pressed="false">Full trace tools</button>
+          <div id="gap-detail" hidden aria-live="polite"></div>
+        </div>
+        <section id="pixel-source" hidden>
+          <div class="px-heading">
+            <h3>Prepared samples</h3>
+            <span class="px-key"><i></i>In window</span>
+            <span class="px-key muted-dot"><i></i>Outside</span>
+            <span id="px-edges" hidden>Dashed lines · original edges</span>
+          </div>
+          <canvas id="px-plot" aria-label="Prepared readings at the selected pixel, inside and outside the sampling window"></canvas>
+        </section>
+        <div id="timing-tools">
+        <div class="plot-toolbar">
+          <button id="registration-autoscale" type="button">Autoscale</button>
+          <button id="registration-reset-x" type="button">Full X</button>
+          <details class="axis-menu"><summary>Axes</summary><div class="axis-menu-body">
+            <div class="axis-grid"><label>X min<input id="registration-x-min" type="number" step="any"></label><label>X max<input id="registration-x-max" type="number" step="any"></label><label>Y min<input id="registration-y-min" type="number" step="any"></label><label>Y max<input id="registration-y-max" type="number" step="any"></label></div>
+            <button id="registration-apply-axes" type="button">Apply axes</button>
+          </div></details>
+          <span id="registration-hint" class="toolbar-hint">Drag YA/YB/XA/XB · wheel zoom · drag empty area pan</span>
+        </div>
+        <div class="legend marker-legend" id="line-legend" hidden>
+          <span><i style="--legend:#10b981"></i>Forward</span>
+          <span><i style="--legend:#64748b"></i>Flyback / idle</span>
+          <span><i style="--legend:#ea580c"></i>Missing bins · top tick for partial line</span>
+          <span id="line-selection"></span>
+        </div>
+        <div class="legend marker-legend" id="step-legend"><button id="legend-row-a" class="legend-toggle" type="button" aria-pressed="true"><i style="--legend:#2563eb"></i>YA</button><button id="legend-row-b" class="legend-toggle" type="button" aria-pressed="true"><i style="--legend:#7c3aed"></i>YB</button><button id="legend-point-a" class="legend-toggle" type="button" aria-pressed="true"><i style="--legend:#059669"></i>XA</button><button id="legend-point-b" class="legend-toggle" type="button" aria-pressed="true"><i style="--legend:#dc2626"></i>XB</button></div>
+        <div class="plot-card registration-trace-card"><canvas id="registration-trace-canvas" aria-label="Registration trace"></canvas><div id="registration-trace-empty" class="empty-overlay">Prepare a signal first.</div></div>
         </div>
       </section>
     </section>
@@ -308,6 +356,7 @@
   <script src="src/shared.js"></script><script src="src/display_units.js"></script><script src="src/csv.js"></script><script src="src/importing.js"></script><script src="src/preparation.js"></script>
   <script src="src/reconstruction.js"></script><script src="src/continuous.js"></script><script src="src/coverage.js"></script><script src="src/processing.js"></script><script src="src/project.js"></script><script src="src/plotting.js"></script><script src="src/interactive_plot.js"></script><script src="src/registration.js"></script><script src="src/line_registration.js"></script><script src="src/line_controls.js"></script><script src="src/exporting.js"></script><script src="src/inspection.js"></script>
   <script src="src/registration_tools.js"></script><script src="src/analysis_tools.js"></script><script src="src/figure_export.js"></script>
+  <script src="src/shell.js"></script><script src="src/window_preview.js"></script><script src="src/pixel_workbench.js"></script>
   <script src="src/app.js"></script>
 </body>
 </html>

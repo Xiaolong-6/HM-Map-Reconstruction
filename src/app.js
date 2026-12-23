@@ -2,6 +2,7 @@
   "use strict";
 
   const api = root.MapReconstructionWeb;
+  const appVersion = "0.4.0";
   const state = {
     source: null,
     rawBytes: null,
@@ -25,7 +26,7 @@
   let rawMapController = null;
   let countMapController = null;
   let processedMapController = null;
-  let registrationTools, analysisTools;
+  let registrationTools, analysisTools, workbench;
   let reconstructionTimer = null;
   let reconstructionQueued = false;
   const isLine = api.lineControls.isLine;
@@ -127,6 +128,7 @@
     if (stage === 2 && !state.source) return;
     if (stage === 3 && !state.prepared) return;
     if (stage === 4 && (!state.reconstruction || reconstructionQueued)) return;
+    if(stage!==3 && workbench?.dirty()) workbench.discard();
     closeMap();
     if (prepPlotController.regionDrawMode) prepPlotController.setRegionDrawMode(false);
     byId("pixel-tip").hidden=true;
@@ -136,7 +138,10 @@
       node.classList.toggle("active", node.id === "stage-" + stage);
     });
     document.querySelectorAll(".stage-button").forEach(node => {
-      node.classList.toggle("active", Number(node.dataset.stage) === stage);
+      const active=Number(node.dataset.stage)===stage;
+      node.classList.toggle("active", active);
+      if(active)node.setAttribute("aria-current","step");
+      else node.removeAttribute("aria-current");
     });
     if (stage === 1) importPlot();
     if (stage === 2) renderTrace();
@@ -144,6 +149,7 @@
       registrationTools?.refresh();
       renderRegistrationTrace();
       renderReconstruction();
+      workbench?.draw();
       if (!state.reconstruction) scheduleReconstruction(0);
     }
     if (stage === 4) renderAnalysis();
@@ -157,6 +163,7 @@
     stage3.disabled = !state.prepared;
     byId("continue-analysis").disabled = stage4.disabled = !state.reconstruction || reconstructionQueued;
     updateContext();
+    api.shell?.update?.();
     byId("continue-preparation-button").disabled = !state.source;
     byId("continue-reconstruction-button").disabled = !state.prepared;
     byId("export-prepared-button").disabled = !state.prepared;
@@ -354,6 +361,7 @@
     const n=coverage?.missing.length||0;
     byId("gap-nav").hidden=!open && !n;
     byId("gap-detail").hidden = !open;
+    byId("inspect-readout").hidden = !open;
     byId("gap-prev").hidden = byId("gap-next").hidden = !open || !n;
     byId("inspect-gaps").setAttribute("aria-pressed", String(open));
     byId("inspect-gaps").textContent = open ? "Close inspection" : "Locate missing ("+n+")";
@@ -363,6 +371,7 @@
   function closeInspection() {
     if (!selectedGap) return;
     selectedGap=null;
+    workbench?.inspect(null);
     gapPosition=-1;
     gapNavigation(false);
     renderRegistrationTrace();
@@ -377,6 +386,7 @@
     selectedGap=selection;
     byId("gap-detail").textContent=message;
     gapNavigation(true);
+    workbench.inspect(selection,coverage?.missing.length||0);
     if(selection.row!=null) registrationTools.selectRow(selection.row);
     renderRegistrationTrace();
     const {start,end,before,after}=selection;
@@ -442,6 +452,7 @@
   function refreshCoverage() {
     closeInspection();
     const m=state.reconstruction;
+    byId("open-inspector").disabled=!m;
     if (m?.method!==coverage?.method) setControl("gap-preview","0");
     coverage=m ? api.coverage.analyze(state.prepared.time_s,state.reconstructionParams,m) : null;
     preview=null;
@@ -711,8 +722,10 @@
 
   function scheduleReconstruction(delayMs) {
     if (!state.prepared || !state.signal) return;
+    if(workbench?.dirty())workbench.discard();
     if (reconstructionTimer != null) clearTimeout(reconstructionTimer);
     reconstructionQueued = true;
+    byId("open-inspector").disabled=true;
     for (const id of ["save-project-button","export-raw-button","line-export","counts-export"]) byId(id).disabled = true;
     byId("continue-analysis").disabled = document.querySelector('.stage-button[data-stage="4"]').disabled = true;
     setStatus("reconstruction-status", "Updating reconstruction…");
@@ -796,6 +809,10 @@
     const mapEmpty=byId("map-empty");
     const countEmpty=byId("count-empty");
     const m=state.reconstruction;
+    const trial=workbench?.trial;
+    byId("count-map-title").textContent="Samples / pixel";
+    byId("count-canvas").setAttribute("aria-label","Sample counts. Enter to inspect, arrow keys to select adjacent pixels.");
+    countEmpty.textContent="No sample counts yet.";
     const hint=byId("map-hint"), title=byId("raw-map-title");
     const limit=Number(byId("gap-preview").value);
     const estimating=Boolean(m && coverage?.missing.length && limit);
@@ -813,6 +830,21 @@
     }
     countEmpty.classList.add("hidden");
     const display=rawDisplayUnit();
+    if(trial) {
+      const suffix=display.unit?" · "+display.unit:"";
+      title.textContent="Original"+suffix;
+      title.classList.remove("estimated");
+      byId("count-map-title").textContent="Timing preview"+suffix;
+      byId("count-canvas").setAttribute("aria-label","Timing preview. Arrow keys select adjacent pixels.");
+      const options=valueMapOptions(display,trial.levels);
+      for (const [controller,map,empty] of [[rawMapController,m,mapEmpty],[countMapController,trial.map,countEmpty]]) {
+        const valid=map.values.some(Number.isFinite);
+        empty.classList.toggle("hidden",valid);
+        if(!valid)empty.textContent="No samples in these windows.";
+        controller.setData(map.values,map.rows,map.cols,options);
+      }
+      return;
+    }
     if (!preview) preview=api.coverage.preview(m,limit);
     title.textContent=(estimating ? "Preview · "+preview.estimated+" interpolated" : "Reconstructed values")+
       (display.unit?" · "+display.unit:"");
@@ -1593,7 +1625,7 @@
         preparation: preparationConfig(),
         processing: analysisConfig(),
         flipY: state.flipY,
-        applicationVersion: "0.3.0",
+        applicationVersion: appVersion,
       });
       downloadBlob(
         new Blob([result.bytes], { type: "application/zip" }),
@@ -1704,6 +1736,7 @@
       const menu=document.querySelector(".axis-menu[open]");
       if(menu){menu.open=false;return;}
       if(document.querySelector(".map-card.expanded"))return closeMap();
+      if(state.activeStage===3 && workbench?.dirty())return workbench.discard();
       if(prepPlotController.regionDrawMode)prepPlotController.setRegionDrawMode(false);
       if(state.activeStage===3)closeInspection();
     });
@@ -1777,7 +1810,9 @@
     });
     for(const controller of [rawMapController,countMapController]) {
       controller.options.onDraw=view=>inspect.crosshair(controller.canvas,view,selectedGap,state.flipY);
-      inspect.hover(controller.canvas,controller,state,rawDisplayUnit,false,()=>preview);
+      inspect.hover(controller.canvas,controller,state,rawDisplayUnit,false,
+        ()=>workbench?.trial ? null : preview,
+        ()=>controller===countMapController ? workbench?.trial?.map : null);
     }
     bindCoverage();
     processedMapController = new api.interactivePlot.HeatmapController(byId("processed-map-canvas"),{
@@ -1806,7 +1841,9 @@
       input.click();
     });
     byId("csv-file").addEventListener("change", event => {
-      loadFile(event.target.files && event.target.files[0]);
+      const file=event.target.files?.[0];
+      if(file && /\.hmmap$/i.test(file.name))return loadProjectFile(file);
+      loadFile(file);
     });
     byId("project-file").addEventListener("change", event => {
       loadProjectFile(event.target.files && event.target.files[0]);
@@ -1822,7 +1859,10 @@
     }));
     dropZone.addEventListener("drop", event => {
       const file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
-      if (file) loadFile(file);
+      if (!file) return;
+      if (/\.hmmap$/i.test(file.name)) return loadProjectFile(file);
+      byId("csv-file").files=event.dataTransfer.files;
+      loadFile(file);
     });
     dropZone.addEventListener("keydown", event => {
       if (event.key === "Enter" || event.key === " ") {
@@ -2029,12 +2069,31 @@
       state,controller:registrationPlotController,schedule:scheduleReconstruction,sync:syncReconstructionControls,
       renderTrace:renderRegistrationTrace,closeInspection,lines,setControl
     });
+    workbench=api.pixelWorkbench.create({
+      state,select:inspectCell,displayUnit:rawDisplayUnit,pending:()=>reconstructionQueued,
+      getView:()=>countMapController.resolvedView(),refreshMaps:renderReconstruction,
+      renderTrace:renderRegistrationTrace,
+      apply(params,row,col) {
+        if(isLine())setControl("line-start",params.start_s);
+        else {
+          setControl("row-a",params.row_a_s);
+          setControl("row-b",params.row_b_s);
+        }
+        renderRegistrationRecommendation(null);
+        registrationTools.checkpoint();
+        reconstruct();
+        if(state.reconstruction)inspectCell(row,col);
+      }
+    });
     analysisTools=api.analysisTools.create({
-      state,controller:processedMapController,displayUnit:currentDisplayUnit,rawDisplayUnit,mapOptions:valueMapOptions
+      state,controller:processedMapController,displayUnit:currentDisplayUnit,rawDisplayUnit,mapOptions:valueMapOptions,
+      getSelection:()=>selectedGap
     });
     api.figureExport.create({
       state,displayUnit:currentDisplayUnit,mapOptions:valueMapOptions,downloadBlob,sourceStem
     });
+    api.shell.init({renderAnalysis,state});
+    byId("app-version").textContent="v"+appVersion;
     syncPreparationControls();
     syncReconstructionControls();
     syncAnalysisControls();
