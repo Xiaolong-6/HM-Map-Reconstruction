@@ -405,9 +405,18 @@
 
     _pointerUp(event){
       if(!this.drag)return;
+      const down=this.drag.position;
       this.drag=null;
       try{this.canvas.releasePointerCapture(event.pointerId);}catch(_){}
       this.canvas.style.cursor="grab";
+      if(event.type==="pointerup" && this.options.onCellClick){
+        const pos=this._position(event), view=this._viewport();
+        if(!view || !this._inside(pos,view) || Math.hypot(pos.x-down.x,pos.y-down.y)>3)return;
+        const point=api.plotting.mapPixelToData(pos.x,pos.y,view);
+        const row=Math.min(this.rows-1,Math.floor(point.y));
+        const col=Math.min(this.cols-1,Math.floor(point.x));
+        this.options.onCellClick(this.config.flipY?this.rows-1-row:row,col);
+      }
     }
 
     _notify(){

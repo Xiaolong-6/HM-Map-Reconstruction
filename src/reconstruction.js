@@ -115,21 +115,36 @@
     });
   }
 
+  // Subtraction of close, nonzero timing anchors loses precision. The
+  // resulting uncertainty in each period accumulates as we repeat it.
+  function phaseRoundoff(params) {
+    const row = (Math.abs(params.row_a_s) + Math.abs(params.row_b_s)) / params.rows_apart;
+    const col = (Math.abs(params.point_a_s) + Math.abs(params.point_b_s)) / params.points_apart;
+    return Number.EPSILON * (params.rows * row + (params.x_period_offset + params.cols + 1) * col);
+  }
+
   function solvePhaseWindowTiming(input) {
     const params = normalizePhaseWindowParams(input);
     const rowPeriod = (params.row_b_s - params.row_a_s) / params.rows_apart;
     const pointPeriod = (params.point_b_s - params.point_a_s) / params.points_apart;
     if (rowPeriod <= 0) throw new Error("Row B must be later than Row A for a positive row period.");
     if (pointPeriod <= 0) throw new Error("Point B must be later than Point A for a positive point period.");
-    const windowWidth = params.window_mode === "fraction"
+    let windowWidth = params.window_mode === "fraction"
       ? params.window_fraction * pointPeriod
       : params.window_duration_s;
+    // A user-entered full duration (e.g. 0.1) can differ from a period
+    // computed from two decimal anchors (e.g. 0.3 / 3) by a few ULPs.
+    if (params.window_mode === "fixed_duration") {
+      const error = Number.EPSILON * (4 * pointPeriod +
+        (Math.abs(params.point_a_s) + Math.abs(params.point_b_s)) / params.points_apart);
+      if (Math.abs(windowWidth-pointPeriod) <= Math.min(error,1e-8*pointPeriod)) windowWidth=pointPeriod;
+    }
     if (windowWidth > pointPeriod) throw new Error("Acquisition window width must not exceed the point period.");
     const row0 = params.row_a_s - (params.row_offset + params.y_phase_fraction) * rowPeriod;
     const centerPhase = (params.x_period_offset + params.x_phase_fraction) * pointPeriod;
     const firstStart = centerPhase - windowWidth / 2;
     const lastEnd = centerPhase + (params.cols - 1) * pointPeriod + windowWidth / 2;
-    const epsilon = Number.EPSILON * Math.max(1, rowPeriod);
+    const epsilon = Math.min(8 * Number.EPSILON * rowPeriod + phaseRoundoff(params), 1e-8 * pointPeriod);
     if (firstStart < -epsilon) throw new Error("The first acquisition window precedes its row boundary.");
     if (lastEnd > rowPeriod + epsilon) throw new Error("Mapped acquisition windows exceed one row period.");
     return Object.freeze({
@@ -242,18 +257,36 @@
     });
   }
 
+  // Return the same interval for reconstruction and the coverage inspector.
+  function phaseInterval(params, timing, row, column, output, offset) {
+    const half = timing.window_width_s / 2;
+    const rowBase = timing.row0_s + row * timing.row_period_s;
+    if (timing.window_width_s === timing.point_period_s) {
+      // Use one expression for a shared cut. Center ± half can put one
+      // timestamp in two cells, or in neither of them.
+      const first = timing.first_window_center_phase_s - half;
+      output[offset] = rowBase + first + column * timing.point_period_s;
+      output[offset+1] = rowBase + first + (column+1)*timing.point_period_s;
+      if (column === params.cols-1) {
+        const tolerance = Math.min(8*Number.EPSILON*timing.row_period_s + phaseRoundoff(params),1e-8*timing.point_period_s);
+        if (Math.abs(first+params.cols*timing.point_period_s-timing.row_period_s) <= tolerance) {
+          output[offset+1] = timing.row0_s + (row+1)*timing.row_period_s;
+        }
+      }
+    } else {
+      const center = rowBase + timing.first_window_center_phase_s + column * timing.point_period_s;
+      output[offset] = center - half;
+      output[offset+1] = center + half;
+    }
+  }
+
   function windowBounds(inputParams, suppliedTiming) {
     const params = normalizePhaseWindowParams(inputParams);
     const timing = suppliedTiming || solvePhaseWindowTiming(params);
     const output = new Float64Array(params.rows * params.cols * 2);
-    const half = timing.window_width_s / 2;
     for (let row = 0; row < params.rows; row += 1) {
-      const rowBase = timing.row0_s + row * timing.row_period_s;
       for (let column = 0; column < params.cols; column += 1) {
-        const center = rowBase + timing.first_window_center_phase_s + column * timing.point_period_s;
-        const offset = (row * params.cols + column) * 2;
-        output[offset] = center - half;
-        output[offset + 1] = center + half;
+        phaseInterval(params, timing, row, column, output, (row*params.cols+column)*2);
       }
     }
     return output;
@@ -265,14 +298,15 @@
     const signal = data.signals[signalName];
     const timing = solvePhaseWindowTiming(params);
     const bounds = windowBounds(params, timing);
+    const propagated = phaseRoundoff(params);
     const values = new Float64Array(params.rows * params.cols);
     values.fill(NaN);
     const counts = new Int32Array(params.rows * params.cols);
 
     for (let offset = 0; offset < values.length; offset += 1) {
       const left = bounds[offset * 2], right = bounds[offset * 2 + 1];
-      const first = math.lowerBound(time, left);
-      const last = math.lowerBound(time, right);
+      const first = math.lowerBound(time, math.timeCut(left, timing.window_width_s, propagated));
+      const last = math.lowerBound(time, math.timeCut(right, timing.window_width_s, propagated));
       counts[offset] = last - first;
       if (last > first) {
         values[offset] = aggregateWindow(signal, first, last, params.aggregation === "median");
@@ -331,6 +365,8 @@
     solvePhaseWindowTiming,
     applyScanOrientation,
     windowBounds,
+    phaseRoundoff,
+    phaseInterval,
     reconstructDualOffset,
     reconstructPhaseWindow,
     convertLegacyToPhaseWindow

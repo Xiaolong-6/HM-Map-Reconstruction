@@ -13,6 +13,14 @@ The scientific pipeline operates on:
 
 Generic input files are converted to this contract before scientific processing.
 
+### Timestamp boundaries and missing measurements
+
+Both scan modes use half-open time intervals `[left, right)`. A reading on a shared edge belongs to the later interval in acquisition order, even when the displayed row runs right to left. Full-width step windows share a single boundary calculation. A timestamp tied to the final right edge is excluded from that interval.
+
+Decimal timestamps and computed boundaries can differ by floating-point roundoff. For an edge `e` and interval width `w`, the comparison cutoff is `e − min(8 × ε × max(|e|, w) + p, 10⁻⁸ × w)`. Here `ε` is JavaScript's `Number.EPSILON`. The term `p` accounts for accumulated step-anchor roundoff and is zero for continuous lines. Both sides of a shared edge use the same cutoff.
+
+The coverage inspector uses the reconstruction cutoffs. An empty interval has count zero and value NaN, even if a plotted segment between successive readings crosses it. A measured zero has positive count. A whole row is missing when every count is zero. A partially covered row contains both zero and positive counts.
+
 ## Signal Preparation
 
 Let the selected raw signal be `s(t)` and the estimated baseline be `B(t)`.
@@ -134,6 +142,8 @@ left <= t < right
 using lower-bound searches on the sorted time array. The pixel value is the median or mean of all samples in the interval. The number of samples is stored separately.
 
 No nearest-sample fallback is used by the Phase Window method. If a window contains no sample, its value remains non-finite and its sample count is zero.
+
+When full-width windows fit within the row, the coverage inspector checks how many currently empty pixels would receive at least one sample with `W = T_x`. Applying that setting recomputes all pixels from source readings and can include transitions between plateaus.
 
 ### Row-boundary constraint
 
@@ -290,3 +300,7 @@ Log10 processing only produces finite values where the transformed value is stri
 ## Display semantics
 
 Palette, palette inversion, color limits, Y flip, axis zoom and histogram view are display-level operations. They do not mutate the stored raw source or reconstructed scientific arrays.
+
+**Smooth** preserves the missing-data mask of the input raster. At each display location, a missing source cell remains blank. For a finite source cell, the renderer uses bilinear interpolation when all contributing neighbors are finite and falls back to the cell's own value otherwise.
+
+The optional Stage 3 **Gaps** preview creates a display copy. For a run of `n` consecutive zero-count bins between two finite measured values `A` and `B` in one row, estimate `k` is `A + (B − A) × k / (n + 1)` for `k = 1…n`. The entire run must fit the selected limit of 1, 3 or 5 bins. There is no extrapolation, interpolation across rows or use of return readings. Preview estimates never enter sample counts, analysis, projects or exports.

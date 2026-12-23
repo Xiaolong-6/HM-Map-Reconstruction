@@ -150,7 +150,7 @@
     byId("export-prepared-button").disabled = !state.prepared;
     byId("export-raw-button").disabled = !state.reconstruction;
     byId("export-processed-button").disabled =
-      !state.processed || !Array.from(state.processed.values).some(Number.isFinite);
+      !state.processed || !state.processed.values.some(Number.isFinite);
     byId("export-summary-button").disabled = !state.source;
     byId("export-report-button").disabled = !state.reconstruction;
     if (!state.source && state.activeStage > 1) activateStage(1);
@@ -332,6 +332,117 @@
     }
   }
 
+  let coverage = null, selectedGap = null, gapPosition = -1;
+  let previousTraceView = null;
+  let preview = null;
+
+  function gapNavigation(open) {
+    byId("gap-detail").hidden = !open;
+    byId("gap-prev").hidden = byId("gap-next").hidden = !open;
+    byId("inspect-gaps").setAttribute("aria-pressed", String(open));
+    byId("inspect-gaps").textContent = open ? "Close inspection" :
+      "Inspect gaps" + (coverage ? " (" + coverage.missing.length + ")" : "");
+    byId("registration-hint").hidden = open;
+  }
+
+  function closeInspection() {
+    if (!selectedGap) return;
+    selectedGap=null;
+    gapPosition=-1;
+    gapNavigation(false);
+    renderRegistrationTrace();
+    registrationPlotController.setView(previousTraceView);
+    previousTraceView=null;
+  }
+
+  function inspectGap(pos) {
+    if (!coverage?.missing.length || reconstructionQueued) return;
+    const gaps=coverage.missing;
+    gapPosition=(pos+gaps.length)%gaps.length;
+    const i=gaps[gapPosition];
+    if (!selectedGap) previousTraceView=registrationPlotController.view;
+    selectedGap=coverage.detail(i);
+    const {row,col,start,end,before,after,outside,widerCount}=selectedGap;
+    const width=end-start;
+    const format=t=>t==null ? "none" : Number(t.toPrecision(14))+" s";
+    const reason=widerCount ? widerCount+(widerCount===1?" reading":" readings")+" in the full step window." :
+      outside ? "Outside the recorded time range." : "No timestamp in this window.";
+    byId("gap-detail").textContent="Row "+(row+1)+" · Col "+(col+1)+
+      " · ["+format(start)+", "+format(end)+") · "+reason+
+      " Previous "+format(before)+" · Next "+format(after)+".";
+    gapNavigation(true);
+    if (isLine()) lines.selectRow(row);
+    renderRegistrationTrace();
+    // Include the actual bracketing readings, even for long sample gaps.
+    registrationPlotController.setView({
+      xMin:Math.min(start-2*width,(before??start)-0.25*width),
+      xMax:Math.max(end+2*width,(after??end)+0.25*width)
+    });
+  }
+
+  function inspectCell(row,col) {
+    const m=state.reconstruction;
+    if (!m || !coverage || reconstructionQueued) return;
+    const i=row*m.cols+col;
+    const pos=api.math.lowerBound(coverage.missing,i);
+    if (coverage.missing[pos]===i) inspectGap(pos);
+  }
+
+  function refreshCoverage() {
+    closeInspection();
+    const m=state.reconstruction;
+    if (m?.method!==coverage?.method) setControl("gap-preview","0");
+    coverage=m ? api.coverage.analyze(state.prepared.time_s,state.reconstructionParams,m) : null;
+    preview=null;
+    const n=coverage?.missing.length||0;
+    byId("gap-nav").hidden=byId("gap-tools").hidden=!n;
+    byId("gap-widen").hidden=!coverage?.recoverable;
+    byId("gap-row").hidden=!coverage?.fullRows.length;
+    gapNavigation(false);
+    if (!n) {
+      setControl("gap-preview","0");
+      if (m) setStatus("reconstruction-status",m.values.length+" / "+m.values.length+" bins measured","ok");
+      return;
+    }
+    const {fullRows,partialRows,outsideRows,recoverable}=coverage;
+    const parts=[n+(n===1?" empty bin":" empty bins")];
+    if (partialRows) parts.push(partialRows+(partialRows===1?" partial line":" partial lines"));
+    parts.push(fullRows.length+(fullRows.length===1?" full line missing":" full lines missing"));
+    if (outsideRows) parts.push(outsideRows+" outside trace");
+    if (recoverable) {
+      parts.push(recoverable+" recoverable with full windows");
+      byId("gap-widen").textContent="Full step windows (+"+recoverable+")";
+    }
+    setStatus("reconstruction-status",parts.join(" · "),fullRows.length ? "error" : null);
+  }
+
+  function bindCoverage() {
+    for (const id of ["line-zoom","line-worst","registration-autoscale","registration-reset-x","registration-apply-axes"]) {
+      byId(id).addEventListener("click",closeInspection,true);
+    }
+    byId("line-index").addEventListener("input",closeInspection,true);
+    byId("inspect-gaps").addEventListener("click",()=>selectedGap ? closeInspection() : inspectGap(0));
+    byId("gap-next").addEventListener("click",()=>inspectGap(gapPosition+1));
+    byId("gap-prev").addEventListener("click",()=>inspectGap(gapPosition-1));
+    byId("gap-row").addEventListener("click",()=>{
+      if (!coverage?.fullRows.length) return;
+      const r=coverage.fullRows.find(row=>row>(selectedGap?.row??-1))??coverage.fullRows[0];
+      inspectGap(api.math.lowerBound(coverage.missing,r*state.reconstruction.cols));
+    });
+    byId("gap-preview").addEventListener("change",()=>{
+      preview=null;
+      renderReconstruction();
+    });
+    byId("gap-widen").addEventListener("click",()=>{
+      if (!coverage?.recoverable || isLine() || reconstructionQueued) return;
+      setControl("window-mode","fraction");
+      setControl("window-fraction",1);
+      renderRegistrationRecommendation(null);
+      scheduleReconstruction(0);
+    });
+  }
+
+
   function registrationMarkers() {
     return [
       { id: "row-a", legend: "legend-row-a", label: "YA", value: Number(byId("row-a").value), color: "#2563eb" },
@@ -352,17 +463,22 @@
     }
     empty.classList.add("hidden");
     const display = rawDisplayUnit();
-    const series = [{ label: "Prepared", values: state.prepared.values, color: "#168a62", scale: display.scale }];
+    const series = [{ label: "Prepared", values: state.prepared.values, color: "#168a62",
+      scale: display.scale, samples: Boolean(selectedGap), gap: selectedGap }];
+    const overlay = selectedGap ? {
+      regions: [{start_s:selectedGap.start,end_s:selectedGap.end,color:"rgba(224,101,12,.24)"}],
+      markers: []
+    } : isLine() ? lines.traceConfig() : {markers:registrationMarkers()};
     if (registrationPlotController) {
       registrationPlotController.setData(state.prepared.time_s, series, {
         yLabel: display.axisLabel,
-        ...(isLine() ? lines.traceConfig() : {markers:registrationMarkers()}),
+        ...overlay,
       });
       syncAxisFields("registration", registrationPlotController.resolvedView());
     } else {
       api.plotting.drawTraces(canvas, state.prepared.time_s, series, {
         yLabel: display.axisLabel,
-        ...(isLine() ? lines.traceConfig() : {markers:registrationMarkers()}),
+        ...overlay,
       });
     }
   }
@@ -389,6 +505,7 @@
     state.reconstructionParams = null;
     state.processed = null;
     lines.render();
+    refreshCoverage();
     state.histogram = null;
     state.colorLimits = null;
     byId("save-project-button").disabled = true;
@@ -553,7 +670,8 @@
         minCount=Math.min(minCount,count);
         maxCount=Math.max(maxCount,count);
       }
-      const finitePixels = Array.from(state.reconstruction.values).filter(Number.isFinite).length;
+      let finitePixels = 0;
+      for (const value of state.reconstruction.values) if (Number.isFinite(value)) finitePixels++;
       const summary = byId("reconstruction-summary");
       summary.className = "summary";
       summary.innerHTML =
@@ -562,14 +680,6 @@
         "<dt>Finite</dt><dd>" + finitePixels + " / " + state.reconstruction.values.length + "</dd>" +
         "<dt>Samples / px</dt><dd>" + minCount + " – " + maxCount + "</dd>" +
         "</dl>";
-      if (isLine()) {
-        const {qc}=state.reconstruction;
-        const missingRows=qc.rows.filter(row=>row.empty===params.cols).length;
-        setStatus("reconstruction-status",
-          missingRows ? missingRows+" lines have no data. Check timing." :
-            finitePixels+" / "+state.reconstruction.values.length+" bins measured · "+qc.empty+" empty",
-          missingRows ? "error" : "ok");
-      } else setStatus("reconstruction-status", "Reconstruction updated automatically.", "ok");
     } catch (error) {
       state.reconstruction = null;
       state.reconstructionParams = null;
@@ -580,6 +690,7 @@
       setStatus("reconstruction-status", error.message || String(error), "error");
     }
     lines.render();
+    refreshCoverage();
     renderRegistrationTrace();
     renderReconstruction();
     recomputeAnalysis();
@@ -611,31 +722,40 @@
   function renderReconstruction() {
     const mapEmpty=byId("map-empty");
     const countEmpty=byId("count-empty");
-    if(!state.reconstruction){
+    const m=state.reconstruction;
+    const hint=byId("map-hint"), title=byId("raw-map-title");
+    const limit=Number(byId("gap-preview").value);
+    const estimating=Boolean(m && coverage?.missing.length && limit);
+    title.classList.toggle("estimated",estimating);
+    hint.classList.toggle("estimated",estimating);
+    hint.textContent="Wheel zoom · drag pan · double-click reset";
+    if(!m){
+      title.textContent="Reconstructed values";
+      mapEmpty.textContent="No map yet.";
       mapEmpty.classList.remove("hidden");
       countEmpty.classList.remove("hidden");
       rawMapController.clear();
       countMapController.clear();
       return;
     }
-    mapEmpty.classList.add("hidden");
     countEmpty.classList.add("hidden");
     const display=rawDisplayUnit();
-    byId("raw-map-title").textContent="Reconstructed values"+(display.unit?" · "+display.unit:"");
-    rawMapController.setData(
-      state.reconstruction.values,
-      state.reconstruction.rows,
-      state.reconstruction.cols,
-      {
-        flipY:state.flipY,
-        palette:byId("map-palette").value,
-        inverted:byId("invert-palette").checked,
-        scale:display.scale,
-        unit:display.unit,
-        smooth:state.mapViewMode === "smooth",
-        ...mapAxes(),
-      },
-    );
+    if (!preview) preview=api.coverage.preview(m,limit);
+    title.textContent=(estimating ? "Preview · "+preview.estimated+" interpolated" : "Reconstructed values")+
+      (display.unit?" · "+display.unit:"");
+    if (estimating) hint.textContent="Display only · analysis and exports use measured values";
+    else if (coverage?.missing.length) hint.textContent="Click a missing pixel to inspect its time window";
+    if (coverage?.missing.length===m.values.length) {
+      mapEmpty.textContent=coverage.outside===m.values.length ?
+        "All windows fall outside the trace. Check the scan start and period." :
+        "No readings in these windows. Inspect gaps or adjust the timing.";
+      mapEmpty.classList.remove("hidden");
+      rawMapController.clear();
+    } else {
+      mapEmpty.classList.add("hidden");
+      if (!rawMapController.values) countMapController.reset(false);
+      rawMapController.setData(preview.values,m.rows,m.cols,valueMapOptions(display));
+    }
     countMapController.setData(
       state.reconstruction.sample_counts,
       state.reconstruction.rows,
@@ -708,11 +828,16 @@
 
   function recomputeAnalysis() {
     syncAnalysisControls();
+    state.processed = null;
+    state.histogram = null;
+    state.colorLimits = null;
+    const mapEmpty = byId("processed-map-empty");
+    const histogramEmpty = byId("histogram-empty");
     if (!state.reconstruction) {
-      state.processed = null;
-      state.histogram = null;
-      state.colorLimits = null;
+      mapEmpty.textContent = "Reconstruct a map in Step 3 first.";
+      histogramEmpty.textContent = "No values to distribute yet.";
       renderAnalysis();
+      updateStageAvailability();
       return;
     }
     try {
@@ -722,12 +847,38 @@
         config,
         state.signal,
       );
-      state.colorLimits = api.processing.colorLimits(state.processed.values, config);
-      state.histogram = api.processing.histogram(
-        state.processed.values,
-        histogramConfig(),
-      );
-      const finite = Array.from(state.processed.values).filter(Number.isFinite).length;
+      const { values, warnings } = state.processed;
+      let finite = 0;
+      for (const value of values) if (Number.isFinite(value)) finite += 1;
+      const issues = [];
+      if (finite) {
+        try {
+          state.colorLimits = api.processing.colorLimits(values, config);
+        } catch (error) {
+          state.colorLimits = api.processing.colorLimits(values, { color_range_mode: "auto" });
+          issues.push(error.message + " Showing automatic limits.");
+        }
+        // An invalid distribution range or bin width cannot invalidate the map.
+        try {
+          state.histogram = api.processing.histogram(values, histogramConfig());
+          if (state.histogram.shown_count === 0) {
+            histogramEmpty.textContent = "No values in this range. Set the distribution range to Auto.";
+            issues.push(histogramEmpty.textContent);
+          }
+        } catch (error) {
+          histogramEmpty.textContent = error.message || String(error);
+          issues.push(histogramEmpty.textContent);
+        }
+      } else {
+        const hasRaw = state.reconstruction.values.some(Number.isFinite);
+        const reason = warnings.join(" ") || "Processing left no finite values.";
+        const hint = !hasRaw ? "Check scan timing and sample coverage in Step 3."
+          : config.value_scale === "log10" ? "Try Linear scale. The raw map is available in Step 3."
+          : "Check the transform. The raw map is available in Step 3.";
+        mapEmpty.textContent = reason + " " + hint;
+        histogramEmpty.textContent = "No finite processed values to distribute.";
+        issues.push(reason);
+      }
       byId("analysis-summary").className = "summary";
       byId("analysis-summary").innerHTML =
         "<dl>" +
@@ -737,19 +888,37 @@
           ? "None"
           : api.displayUnits.formatDisplayValue(state.processed.baseline_used, rawDisplayUnit())) +
         "</dd>" +
-        "<dt>Warnings</dt><dd>" + state.processed.warnings.length + "</dd>" +
+        "<dt>Warnings</dt><dd>" + (finite ? warnings.length + issues.length : issues.length) + "</dd>" +
         "<dt>Label</dt><dd>" + escapeHtml(state.processed.value_label) + "</dd>" +
         "</dl>";
-      setStatus("analysis-status", "Processing updated.", "ok");
+      const message = issues.length ? issues.join(" ") : warnings.join(" ");
+      setStatus("analysis-status", message || "Processing updated.", issues.length ? "error" : message ? null : "ok");
     } catch (error) {
       state.processed = null;
       state.histogram = null;
       state.colorLimits = null;
       byId("analysis-summary").className = "summary empty";
       byId("analysis-summary").textContent = "Processing failed.";
-      setStatus("analysis-status", error.message || String(error), "error");
+      const reason = error.message || String(error);
+      mapEmpty.textContent = reason + " The raw map is available in Step 3.";
+      histogramEmpty.textContent = "Correct the processing settings to view the distribution.";
+      setStatus("analysis-status", reason, "error");
     }
     renderAnalysis();
+    updateStageAvailability();
+  }
+
+  function valueMapOptions(display, levels) {
+    return {
+      levels,
+      flipY: state.flipY,
+      palette: byId("map-palette").value,
+      inverted: byId("invert-palette").checked,
+      scale: display.scale,
+      unit: display.unit,
+      smooth: state.mapViewMode === "smooth",
+      ...mapAxes(),
+    };
   }
 
   function renderAnalysis() {
@@ -769,29 +938,20 @@
     byId("processed-map-title").textContent="Processed map"+(display.unit?" · "+display.unit:"");
     byId("histogram-title").textContent="Value distribution"+(display.unit?" · "+display.unit:"");
 
-    if(Array.from(state.processed.values).some(Number.isFinite)){
+    if(state.processed.values.some(Number.isFinite)){
       mapEmpty.classList.add("hidden");
       processedMapController.setData(
         state.processed.values,
         state.reconstruction.rows,
         state.reconstruction.cols,
-        {
-          levels:state.colorLimits,
-          flipY:state.flipY,
-          palette:byId("map-palette").value,
-          inverted:byId("invert-palette").checked,
-          scale:display.scale,
-          unit:display.unit,
-          smooth:state.mapViewMode === "smooth",
-          ...mapAxes(),
-        },
+        valueMapOptions(display,state.colorLimits),
       );
     }else{
       mapEmpty.classList.remove("hidden");
       processedMapController.clear();
     }
 
-    if(state.histogram){
+    if(state.histogram && state.histogram.shown_count > 0){
       histogramEmpty.classList.add("hidden");
       api.plotting.drawHistogram(histogramCanvas,state.histogram,{
         scale:display.scale,
@@ -884,6 +1044,7 @@
       );
       setControl("phase-aggregation", params.aggregation);
     }
+    closeInspection();
     registrationPlotController.autoscale();
 
     setControl("map-baseline", proc.baseline_mode);
@@ -1002,6 +1163,7 @@
 
   function commitLoadedSource(source, rawBytes, filename, preferredSignal) {
     lines.reset();
+    closeInspection();
     registrationPlotController.autoscale();
     state.source = source;
     state.rawBytes = rawBytes;
@@ -1256,31 +1418,53 @@
     }
   }
 
+  function reportHeatmap(title, values, options) {
+    // Hidden stages have no layout size. Render the entire array independently
+    // of the current stage, pan and zoom, using the same display settings.
+    const canvas = document.createElement("canvas");
+    canvas.style.cssText = "position:fixed;left:-10000px;top:0;width:800px;height:800px";
+    document.body.appendChild(canvas);
+    try {
+      const { rows, cols } = state.reconstruction;
+      api.plotting.drawHeatmap(canvas, values, rows, cols, options);
+      let output = canvas;
+      if (canvas.width !== 800 || canvas.height !== 800) {
+        // The plot renderer allocates device pixels on high-DPI screens.
+        output = document.createElement("canvas");
+        output.width = output.height = 800;
+        const context = output.getContext("2d");
+        context.imageSmoothingEnabled = false;
+        context.drawImage(canvas, 0, 0, 800, 800);
+      }
+      return { title, alt: title, dataUri: output.toDataURL("image/png") };
+    } finally {
+      canvas.remove();
+    }
+  }
+
   function exportHtmlReport() {
     if (!state.reconstruction) return;
     try {
-      const processedFinite =
-        state.processed && Array.from(state.processed.values).some(Number.isFinite);
-      const mapCanvas = processedFinite ? byId("processed-map-canvas") : byId("map-canvas");
+      const figures = [];
+      if (state.reconstruction.values.some(Number.isFinite)) {
+        figures.push(reportHeatmap("Raw reconstructed map", state.reconstruction.values,
+          valueMapOptions(rawDisplayUnit())));
+      }
+      if (state.processed && state.processed.values.some(Number.isFinite)) {
+        figures.push(reportHeatmap("Processed map", state.processed.values,
+          valueMapOptions(currentDisplayUnit(), state.colorLimits)));
+      }
+      figures.push(reportHeatmap("Samples per pixel", state.reconstruction.sample_counts, {
+        counts: true, flipY: state.flipY, scale: 1, unit: "samples", ...mapAxes(),
+      }));
+      figures.push({
+        title: "Raw time trace",
+        alt: "Raw source time trace",
+        dataUri: captureRawTraceDataUri(),
+      });
       const report = api.exporting.htmlReport({
         summary: currentParameterSummary(),
-        figures: [
-          {
-            title: processedFinite ? "Processed map" : "Raw reconstructed map",
-            alt: "Current reconstructed map",
-            dataUri: mapCanvas.toDataURL("image/png"),
-          },
-          {
-            title: "Samples per pixel",
-            alt: "Current sample-count map",
-            dataUri: byId("count-canvas").toDataURL("image/png"),
-          },
-          {
-            title: "Raw time trace",
-            alt: "Raw source time trace",
-            dataUri: captureRawTraceDataUri(),
-          },
-        ],
+        figures,
       });
       downloadText(
         report,
@@ -1313,7 +1497,7 @@
         preparation: preparationConfig(),
         processing: analysisConfig(),
         flipY: state.flipY,
-        applicationVersion: "0.2.0",
+        applicationVersion: "0.2.1",
       });
       downloadBlob(
         new Blob([result.bytes], { type: "application/zip" }),
@@ -1355,11 +1539,14 @@
     });
 
     rawMapController = new api.interactivePlot.HeatmapController(byId("map-canvas"), {
+      onCellClick: inspectCell,
       onViewChange(view) { if (countMapController) countMapController.setView(view, false); },
     });
     countMapController = new api.interactivePlot.HeatmapController(byId("count-canvas"), {
+      onCellClick: inspectCell,
       onViewChange(view) { if (rawMapController) rawMapController.setView(view, false); },
     });
+    bindCoverage();
     processedMapController = new api.interactivePlot.HeatmapController(byId("processed-map-canvas"));
 
     document.querySelectorAll('input[type="number"]').forEach(input => {

@@ -124,12 +124,55 @@ test("bilinear heatmap interpolation never fills across a NaN mask",()=>{
   assert.equal(p.bilinearValue(values,2,2,0,0),0);
 });
 
-test("smooth heatmap raster preserves invalid neighborhoods",()=>{
+test("smooth heatmap raster masks exactly the missing bins",()=>{
   const values=Float64Array.from([1,2,3,NaN]);
+  const before=values.slice();
   const viewport=p.heatmapViewport(300,300,2,2,{xMin:0,xMax:2,yMin:0,yMax:2});
   const raster=p.smoothHeatmapRaster(values,2,2,viewport,8,8,false);
   assert.equal(raster.width,8);
   assert.equal(raster.height,8);
-  assert.ok(Array.from(raster.values).some(Number.isNaN));
-  assert.ok(Array.from(raster.values).some(Number.isFinite));
+  assert.equal(raster.values.filter(Number.isNaN).length,16);
+  assert.equal(raster.values[3*8+3],1);
+  assert.equal(raster.values[3*8+4],2);
+  assert.equal(raster.values[4*8+3],3);
+  assert.ok(Number.isNaN(raster.values[4*8+4]));
+  assert.deepEqual(values,before);
+});
+
+test("smooth view retains an isolated measured zero surrounded by missing bins",()=>{
+  const values=new Float64Array(9).fill(NaN);
+  values[4]=0;
+  const view=p.heatmapViewport(300,300,3,3);
+  const raster=p.smoothHeatmapRaster(values,3,3,view,30,30,false);
+  assert.equal(raster.values.filter(v=>v===0).length,100);
+  assert.equal(raster.values.filter(Number.isNaN).length,800);
+});
+
+test("smooth view uses the same missing cells as pixel view after zoom and Y flip",()=>{
+  const values=Float64Array.from([1,NaN,3,4,NaN,6,7,8,9,10,NaN,12]);
+  const before=values.slice();
+  const view=p.heatmapViewport(500,500,3,4,{xMin:0.25,xMax:3.75,yMin:0.5,yMax:2.5});
+  for(const flip of [false,true]){
+    const raster=p.smoothHeatmapRaster(values,3,4,view,14,10,flip);
+    for(let y=0;y<10;y++){
+      const row=Math.floor(0.5+(y+0.5)/5);
+      for(let x=0;x<14;x++){
+        const col=Math.floor(0.25+(x+0.5)/4);
+        const owner=values[(flip?2-row:row)*4+col];
+        assert.equal(Number.isFinite(raster.values[y*14+x]),Number.isFinite(owner));
+      }
+    }
+  }
+  assert.deepEqual(values,before);
+});
+
+test("smooth view still interpolates finite neighborhoods and supports a 1x1 map",()=>{
+  const view=p.heatmapViewport(300,300,2,2);
+  const raster=p.smoothHeatmapRaster([0,10,20,30],2,2,view,3,3,false);
+  assert.equal(raster.values[4],15);
+  const one=p.heatmapViewport(300,300,1,1);
+  for(const value of [-1,NaN]){
+    const single=p.smoothHeatmapRaster([value],1,1,one,4,5,true);
+    assert.deepEqual(single.values,new Float64Array(20).fill(value));
+  }
 });

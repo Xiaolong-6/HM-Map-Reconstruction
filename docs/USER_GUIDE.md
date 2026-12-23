@@ -74,7 +74,7 @@ Choose **Continuous line** for same-direction forward scans followed by a return
 2. Optionally enter the width and height in mm. Choose pixels, mm or µm for the map axes. Width is the distance covered during the retained constant-speed interval. A missing dimension keeps index labels on that axis.
 3. Enter **Active / s** or supply width and speed. Either action sets **Hold duration**, so the next recommendation keeps that time. Clear the checkbox to estimate it. **Line cycle / s** includes forward motion, turnaround, return and Y step.
 4. Choose **Recommend line timing** or enter the first forward start, cycle and active duration yourself. The recommendation replaces earlier corrections. Verify the timing against your stage log. The signal alone cannot identify absolute position.
-5. Check early, middle and late rows with **Line number** and **Zoom to line**. Green indicates retained time and gray marks excluded time. Orange flags a forward line with missing bins. Drag **Start** to shift the grid, **End** to change the active duration and **Next** to change the nominal period around the selected line.
+5. Check early, middle and late rows with **Line number** and **Zoom to line**. Green indicates retained time and gray marks excluded time. Orange covers missing bins or a wholly empty line. An orange tick at the top marks a partially covered line when individual bins are too narrow to see. Drag **Start** to shift the grid, **End** to change the active duration and **Next** to change the nominal period around the selected line.
 6. **Fixed** uses the same cadence throughout. **Adaptive** estimates bounded per-line shifts using a measurable reverse pass. It can decline a weak match. **Manual** lets you edit the selected line offset in ms or drag its Start marker. Switching from Adaptive to Manual preserves the fitted offsets. Line numbers start at 1 in the inspector and at 0 in the timing CSV.
 7. **Largest gap** jumps to the line with the longest uncovered time. **Compare column counts** lists exact sample statistics for alternate choices. Select a count to re-bin. Empty bins have zero samples, single bins have one, and median n includes empty bins. Reducing the number of columns trades spatial detail for better coverage.
 
@@ -144,7 +144,7 @@ Map rendering:
 - **Pixel**: direct cell rendering of reconstructed values;
 - **Smooth**: display-only bilinear interpolation between finite neighboring values.
 
-Smooth rendering does not change reconstruction values, processing, exports or project data. It does not interpolate across non-finite/empty pixels. **Samples / pixel** always remains discrete.
+With **Smooth**, a measured cell keeps its own value wherever a missing neighbor prevents interpolation. This preserves the edges of measured cells, including isolated readings. **Samples / pixel** always remains discrete.
 
 Map navigation:
 
@@ -153,7 +153,15 @@ Map navigation:
 - double-click: reset;
 - **Reset map view**: restore the full map.
 
-Always inspect the Samples / pixel map. Sparse or zero-count pixels are a direct indication that the chosen timing/window does not sample the requested lattice adequately.
+### Checking missing pixels
+
+Start with **Samples / pixel**. A count of zero means the selected time interval contains no reading. A measured zero still has a positive count. A line drawn between readings on the trace can cross an empty interval. Both scan modes resolve tiny floating-point differences at shared boundaries by assigning a tied reading to the later interval.
+
+1. Click a missing pixel in either map or choose **Inspect gaps**. Use **‹** and **›** to check each empty pixel's time window and the nearest recorded times on either side. If the window lies outside the recording, check the start time, period and row count.
+2. **Missing line** jumps to a row with no readings in any requested pixel. A partially covered row has both measured and empty pixels. Use the arrows to inspect its gaps.
+3. In **Step · Phase Window**, **Full step windows (+N)** shows how many additional pixels would gain readings. Selecting it recalculates **every** pixel using the full point period. This may include transitions between points and change values that already had readings. Check the timing trace before accepting the wider windows. In **Continuous line**, try **Compare column counts** to evaluate coarser bins.
+
+For a visual estimate, set **Gaps** to **Preview ≤ 1 bin**, **Preview ≤ 3 bins** or **Preview ≤ 5 bins**. The Stage 3 value map linearly interpolates only short gaps bounded by measured pixels in the same row. Longer gaps, missing line ends and wholly missing rows stay blank. Select **Measured only** to hide estimates. The preview leaves counts, Map Analysis, saved projects and exports unchanged.
 
 ## 4. Map Analysis
 

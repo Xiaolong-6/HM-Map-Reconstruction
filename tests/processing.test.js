@@ -24,6 +24,26 @@ test("statistical baselines and normalization match Python",()=>{
 test("log10 excludes non-positive values",()=>{
  const r=p.processMap([100,10,1,0,-1],{value_scale:"log10"}); arr(r.values,[2,1,0,NaN,NaN]); assert.match(r.warnings[0],/2 non-positive/);
 });
+test("negate and custom transformations apply before log10 without filling missing pixels",()=>{
+ const raw=Float64Array.from([-100,-10,-1,0,1,NaN]);
+ for(const transform of ["negate","custom"]){
+   const r=p.processMap(raw,{transform,custom_expression:"-x",value_scale:"log10"},"Current_A");
+   arr(r.values,[2,1,0,NaN,NaN,NaN]);
+   assert.equal(r.warnings.length,1);
+   assert.match(r.warnings[0],/2 non-positive/);
+ }
+ arr(raw,[-100,-10,-1,0,1,NaN]);
+});
+test("custom maps process baseline-corrected values and report only newly invalid pixels",()=>{
+ const r=p.processMap([1,2,6,NaN],{
+   baseline_mode:"manual",baseline_value:2,transform:"custom",custom_expression:"sqrt(x)"
+ });
+ arr(r.values,[NaN,0,2,NaN]);
+ assert.equal(r.warnings.length,1);
+ assert.match(r.warnings[0],/^1 pixel/);
+ arr(p.processMap([NaN,1],{transform:"custom",custom_expression:"5"}).values,[NaN,5]);
+ assert.throws(()=>p.processMap([1],{transform:"custom",custom_expression:"unknown(x)"}),/not allowed/);
+});
 test("custom expression safe subset supports Python operations",()=>{
  arr(p.evaluateExpression("abs(x) * 2",Float64Array.from([-2,1])),[4,2]);
  arr(p.evaluateExpression("clip(x, -1, 1)",Float64Array.from([-2,1])),[-1,1]);
@@ -46,4 +66,24 @@ test("manual histogram range reports exclusions without changing global stats",(
 });
 test("histogram rightmost edge is included",()=>{
  const h=p.histogram([0,0.5,1],{bin_mode:"width",bin_width:0.4});assert.equal(Array.from(h.counts).reduce((a,b)=>a+b,0),3);close(h.edges[h.edges.length-1],1);
+});
+test("dense 512 by 512 maps retain finite extrema, normalization, color range and histogram",()=>{
+ const values=new Float64Array(512*512);
+ values[0]=-4;
+ values[1]=NaN;
+ values[values.length-1]=2;
+ const scaled=p.processMap(values,{baseline_mode:"minimum",normalization:"min_max"});
+ assert.equal(scaled.baseline_used,-4);
+ arr(scaled.values.slice(0,3),[0,NaN,2/3]);
+ assert.equal(scaled.values[values.length-1],1);
+ const magnitude=p.processMap(values,{baseline_mode:"maximum",normalization:"max_magnitude"});
+ assert.equal(magnitude.baseline_used,2);
+ arr(magnitude.values.slice(0,3),[-1,NaN,-1/3]);
+ assert.equal(magnitude.values[values.length-1],0);
+ assert.deepEqual(p.colorLimits(values,{}),{minimum:-4,maximum:2});
+ const h=p.histogram(values,{});
+ assert.equal(h.minimum,-4);
+ assert.equal(h.maximum,2);
+ assert.equal(h.finite_count,values.length-1);
+ assert.equal(h.counts.reduce((sum,n)=>sum+n,0),h.finite_count);
 });

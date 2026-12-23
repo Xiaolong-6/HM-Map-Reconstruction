@@ -27,6 +27,15 @@
     return low;
   }
 
+  // Decimal timestamps in a CSV and computed edges can differ by a few
+  // representable numbers (e.g. 0.08 versus 0.1 * 0.8). Resolve ties to
+  // the bin on the right, with the same cutoff on both sides. Never widen
+  // a window by an appreciable fraction of a bin or a sampling interval.
+  function timeCut(edge, width, propagated = 0) {
+    const roundoff = 8 * Number.EPSILON * Math.max(Math.abs(edge), width) + propagated;
+    return edge - Math.min(roundoff, width * 1e-8);
+  }
+
   function upperBound(values, target) {
     let low = 0, high = values.length;
     while (low < high) {
@@ -142,6 +151,7 @@
     finiteNumber,
     stableNumericOrder,
     lowerBound,
+    timeCut,
     upperBound,
     quantile,
     median,

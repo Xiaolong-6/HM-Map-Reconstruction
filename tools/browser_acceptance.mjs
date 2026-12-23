@@ -1,4 +1,4 @@
-import { mkdir, writeFile, readdir, rm, stat } from "node:fs/promises";
+import { mkdir, readFile, writeFile, readdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
 
 const endpoint = process.env.CDP_ENDPOINT || "http://127.0.0.1:9222";
@@ -113,19 +113,19 @@ async function screenshot(name) {
   await writeFile(path.join(screenshotDir, name + ".png"), Buffer.from(result.data, "base64"));
 }
 
-async function waitForDownloadedProject(timeoutMs = 10000) {
+async function waitForDownload(suffix,timeoutMs = 10000) {
   const started = Date.now();
   while (Date.now() - started < timeoutMs) {
     const names = await readdir(downloadDir).catch(() => []);
-    const candidate = names.find(name => name.endsWith(".hmmap") && !name.endsWith(".crdownload"));
+    const candidate = names.find(name => name.endsWith(suffix) && !name.endsWith(".crdownload"));
     if (candidate) {
       const fullPath = path.join(downloadDir, candidate);
       const info = await stat(fullPath);
-      if (info.size > 100) return fullPath;
+      if (info.size > 0) return fullPath;
     }
     await sleep(100);
   }
-  throw new Error("Timed out waiting for downloaded .hmmap.");
+  throw new Error("Timed out waiting for download " + suffix);
 }
 
 async function layoutContract(stageNumber) {
@@ -233,7 +233,6 @@ await command("DOM.setFileInputFiles", {
   nodeId: inputNode.nodeId,
   files: [fixturePath],
 });
-await evaluate('document.getElementById("csv-file").dispatchEvent(new Event("change",{bubbles:true}))');
 await waitFor(
   'document.getElementById("generic-import-controls").hidden===false && !document.getElementById("import-data-button").disabled',
   "generic import mapping"
@@ -547,7 +546,7 @@ const expectedProjectState = await evaluate(`(() => ({
   values: Array.from(window.MapReconstructionWeb.appState.reconstruction.values)
 }))()`);
 await click("save-project-button");
-const downloadedProject = await waitForDownloadedProject();
+const downloadedProject = await waitForDownload(".hmmap");
 
 await setValue("row-a", expectedProjectState.rowA + 7);
 await waitFor(
@@ -565,11 +564,11 @@ await command("DOM.setFileInputFiles", {
   nodeId: projectInput.nodeId,
   files: [downloadedProject],
 });
-await evaluate('document.getElementById("project-file").dispatchEvent(new Event("change",{bubbles:true}))');
 await waitFor(
   `window.MapReconstructionWeb.appState.reconstructionParams?.row_a_s===${expectedProjectState.rowA} &&
    window.MapReconstructionWeb.appState.source?.sampleCount===${expectedProjectState.sampleCount} &&
-   window.MapReconstructionWeb.appState.reconstruction?.values?.length===${expectedProjectState.values.length}`,
+   window.MapReconstructionWeb.appState.reconstruction?.values?.length===${expectedProjectState.values.length} &&
+   /SHA-256 verified/i.test(document.getElementById("import-status").textContent)`,
   "downloaded project reopen"
 );
 const reopenedProjectState = await evaluate(`(() => ({
@@ -710,7 +709,7 @@ if (
 await evaluate('document.getElementById("project-file").value=""');
 await rm(downloadedProject);
 await click("save-project-button");
-const lineProject = await waitForDownloadedProject();
+const lineProject = await waitForDownload(".hmmap");
 await setValue("reconstruction-method", "dual_offset_phase_window", "change");
 await waitFor('window.MapReconstructionWeb.appState.reconstruction?.method==="dual_offset_phase_window"',
   "return to Phase Window");
@@ -721,6 +720,88 @@ if (JSON.stringify(await evaluate(lineState)) !== JSON.stringify(lineBefore)) {
   throw new Error("Continuous project reopen changed registration, timing, counts or map values.");
 }
 
+// The same 50 ms source has alternating gaps in 25 ms bins, then ends
+// exactly on the first bin of row 3. Only row 4 is completely outside.
+await setValue("line-drift", "fixed", "change");
+await setValue("first-row-direction","ltr","change");
+for (const [id,value] of [
+  ["map-rows",4],["map-cols",8],["line-start",100],["line-active",0.2]
+]) await setValue(id,value);
+await waitFor('document.getElementById("reconstruction-status").textContent.includes("23 empty bins · 3 partial lines · 1 full line missing · 1 outside trace")',
+  "partial vs wholly missing lines");
+await click("inspect-gaps");
+const detail = 'document.getElementById("gap-detail").textContent';
+if (!(await evaluate(detail)).includes("Row 1 · Col 2 · [100.025 s, 100.05 s) · No timestamp in this window. Previous 100 s · Next 100.05 s.")) {
+  throw new Error("Missing pixel bracket did not match the recorded samples.");
+}
+await click("gap-next");
+if (!(await evaluate(detail)).includes("Row 1 · Col 4")) throw new Error("Gap navigation failed.");
+await click("gap-row");
+if (!(await evaluate(detail)).includes("Row 4 · Col 1") ||
+    !(await evaluate(detail)).includes("Outside the recorded time range.")) {
+  throw new Error("Missing line should identify the out-of-range row.");
+}
+const sparseState = JSON.stringify(await evaluate(lineState));
+await setValue("gap-preview","1","change");
+await waitFor('document.getElementById("raw-map-title").textContent.includes("6 interpolated")',
+  "only six internal gaps have measured neighbors");
+if (JSON.stringify(await evaluate(lineState)) !== sparseState ||
+    !await evaluate("window.MapReconstructionWeb.appState.processed.values.filter(Number.isFinite).length===9")) {
+  throw new Error("Preview changed measured or processed pixels.");
+}
+await layoutContract(3);
+await click("export-raw-button");
+const rawCsv = await readFile(await waitForDownload("_map_raw.csv"),"utf8");
+const exportedBins=rawCsv.trim().split(/[,\s]+/);
+if (exportedBins.length!==32 || exportedBins.filter(value=>value==="nan").length!==23) {
+  throw new Error("Interpolated preview leaked into CSV.");
+}
+await click("inspect-gaps");
+await click("reset-reconstruction-maps");
+// The count map stays clickable through Flip Y, including over preview estimates.
+await click("flip-y");
+const targetGap = await evaluate(`(() => {
+  const c=document.getElementById("count-canvas"), rect=c.getBoundingClientRect();
+  const v=window.MapReconstructionWeb.plotting.heatmapViewport(c.clientWidth,c.clientHeight,4,8,null,
+    {widthMm:2,heightMm:3,axisUnit:"mm"});
+  return {x:rect.left+v.left+v.plotWidth*1.5/8,y:rect.top+v.top+v.plotHeight*2.5/4};
+})()`);
+for (const type of ["mousePressed","mouseReleased"]) {
+  await command("Input.dispatchMouseEvent",{type,...targetGap,button:"left",clickCount:1});
+}
+await waitFor(detail+'.includes("Row 2 · Col 2") && !document.getElementById("gap-detail").hidden',
+  "inspect flipped count-map pixel");
+await click("flip-y");
+
+// Step windows centered between consecutive readings can be widened.
+await setValue("reconstruction-method","dual_offset_phase_window","change");
+for (const [id,value] of [
+  ["row-a",1],["row-b",11],["rows-apart",1],["row-offset",0],
+  ["point-a",0],["point-b",0.4],["points-apart",8],["x-phase",0.5],
+  ["y-phase",0],["x-period-offset",0],["window-fraction",0.65]
+]) await setValue(id,value);
+await waitFor('!document.getElementById("gap-widen").hidden && document.getElementById("gap-widen").textContent.includes("(+32)")',
+  "recoverable Step windows");
+await click("gap-widen");
+await waitFor('window.MapReconstructionWeb.appState.reconstruction?.sample_counts.every(n=>n===1) && document.getElementById("gap-nav").hidden',
+  "full Step windows count every boundary exactly once");
+await evaluate("document.querySelector('.stage-button[data-stage=\"4\"]').click()");
+await setValue("hist-range-mode","manual","change");
+await setValue("hist-min",1e12,"change");
+await setValue("hist-max",2e12,"change");
+if (!await evaluate('document.getElementById("processed-map-empty").classList.contains("hidden") && !document.getElementById("histogram-empty").classList.contains("hidden")')) {
+  throw new Error("An empty histogram range must leave measured data visible.");
+}
+await setValue("hist-range-mode","auto","change");
+await setValue("map-baseline","maximum","change");
+await setValue("map-transform","raw","change");
+await setValue("value-scale","log10","change");
+await waitFor('document.getElementById("processed-map-empty").textContent.includes("Try Linear")',
+  "explanation for non-positive logarithmic input");
+await setValue("value-scale","linear","change");
+await waitFor('document.getElementById("processed-map-empty").classList.contains("hidden")',
+  "linear map recovery");
+
 socket.close();
 console.log(JSON.stringify({
   sampleCount: 2401,
@@ -730,5 +811,6 @@ console.log(JSON.stringify({
   markerAfter,
   projectRoundTripMaxDelta: maxRoundTripDelta,
   continuousProjectRoundTrip: true,
+  gapInspectionAndRecovery: true,
   screenshots: ["01-import-data","02-signal-preparation","03-reconstruction","04-map-analysis"],
 }, null, 2));
