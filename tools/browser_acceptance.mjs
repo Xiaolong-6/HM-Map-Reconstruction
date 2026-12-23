@@ -187,9 +187,13 @@ try {
 await command("Emulation.setDeviceMetricsOverride", {
   width: 1600, height: 900, deviceScaleFactor: 1, mobile: false,
 });
-await command("Page.navigate", { url: fileUrl });
+// The preceding gate may still have the same file open. Require the new
+// document, including the brief interval before its root element exists.
+const targetUrl = new URL(fileUrl);
+targetUrl.searchParams.set("gate", "acceptance");
+await command("Page.navigate", { url: targetUrl.href });
 await waitFor(
-  'document.documentElement.dataset.appReady==="true"',
+  `location.href===${JSON.stringify(targetUrl.href)} && document.documentElement?.dataset.appReady==="true"`,
   "application boot"
 );
 
