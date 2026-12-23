@@ -102,13 +102,20 @@ Reserved for `registration.method = continuous_line`. The geometry stores rows, 
 
 Preparation is always included. Reopening applies the saved offsets directly without running the estimator. This version requires a v4-capable reader. The historical Python reference covers the older project formats.
 
+### v5 — `map-reconstruction-project-v5`
+
+This version requires `dual_offset_phase_window` and stores preparation and fixed timing together with `registration.step_offsets_s`. This array contains one finite correction in seconds per pixel, indexed by row and acquisition-order column before orientation. The reader validates all shifts, spacing and row bounds. The schema allows absolute shifts up to 0.45 point periods and within-row changes up to 0.15 point periods. The automatic fit uses the narrower ±0.40 range. Reopening replays the saved offsets.
+
+**Step timing CSV** uses zero-based row, acquisition column and display column indices. Times are in seconds. Each row records the fixed center, shift, actual center, inclusive start, exclusive end and sample count.
+
 ## Web save behavior
 
 The Web application writes:
 
-- v2 when the current method is Phase Window and preparation is default;
-- v3 for Phase Window with non-default preparation
-- v4 for Continuous line.
+- v2 for fixed Phase Window with default preparation
+- v3 for fixed Phase Window with non-default preparation
+- v4 for Continuous line
+- v5 for Phase Window with local corrections.
 
 New Web work does not write a new Legacy v1 project.
 

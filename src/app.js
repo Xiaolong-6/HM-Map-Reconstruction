@@ -2,7 +2,7 @@
   "use strict";
 
   const api = root.MapReconstructionWeb;
-  const appVersion = "0.4.0";
+  const appVersion = "0.5.0";
   const state = {
     source: null,
     rawBytes: null,
@@ -11,6 +11,7 @@
     prepared: null,
     reconstruction: null,
     reconstructionParams: null,
+    stepOffsets: null,
     processed: null,
     histogram: null,
     colorLimits: null,
@@ -416,6 +417,11 @@
     gapPosition=api.math.lowerBound(coverage.missing,cell.index);
     const unit=rawDisplayUnit();
     let message=inspect.describe(cell,unit);
+    if (m.timing.step_offsets_s) {
+      const acquired=api.coverage.acquiredColumn(state.reconstructionParams,row,col);
+      const shift=m.timing.step_offsets_s[row*m.cols+acquired];
+      message+=" · Local shift "+(shift>0?"+":"")+inspect.formatMs(shift);
+    }
     if(cell.count) message+=" · "+state.reconstructionParams.aggregation+" → "+api.displayUnits.formatDisplayValue(cell.value,unit);
     if(cell.count && state.processed && !Number.isFinite(state.processed.values[cell.index])) message+=" · Invalid after processing";
     // A locate action can target a pixel outside a previously zoomed crop.
@@ -582,6 +588,7 @@
     state.reconstructionParams = null;
     state.processed = null;
     lines.render();
+    refreshStepTracking();
     refreshCoverage();
     state.histogram = null;
     state.colorLimits = null;
@@ -650,7 +657,9 @@
     node.innerHTML =
       "<strong>" + result.confidence_label.toUpperCase() + " confidence</strong> · " +
       "Y period " + result.row_period_s.toPrecision(6) + " s · " +
-      "X period " + result.point_period_s.toPrecision(6) + " s";
+      "X period " + result.point_period_s.toPrecision(6) + " s · " +
+      "First center at " + result.point_a_s.toPrecision(6) + " s." +
+      (result.confidence_label === "low" ? " Check early, middle and late rows. Try Refine windows if the timing drifts." : "");
   }
 
   function recommendRegistration() {
@@ -663,22 +672,26 @@
         lines.recommend();
         return;
       }
+      const current = summaryParams();
       const recommendation = api.registrationRecommendation.recommend(
-        state.prepared.time_s,
-        state.prepared.values,
-        { rows: Number(byId("map-rows").value), cols: Number(byId("map-cols").value) },
-        { windowFraction: Number(byId("window-fraction").value) || 0.65 },
+        state.prepared.time_s, state.prepared.values, current,
+        { windowMode:current.window_mode, windowFraction:current.window_fraction, windowDuration:current.window_duration_s },
       );
-      setControl("row-a", recommendation.row_a_s.toPrecision(9));
-      setControl("row-b", recommendation.row_b_s.toPrecision(9));
+      // Validate before replacing any manual timing. Preserve full anchor
+      // precision, including a phase very close to the next integer.
+      delete current.step_offsets_s;
+      api.reconstruction.solvePhaseWindowTiming({...current,...recommendation});
+      state.stepOffsets = null;
+      setControl("row-a", recommendation.row_a_s);
+      setControl("row-b", recommendation.row_b_s);
       setControl("rows-apart", recommendation.rows_apart);
       setControl("row-offset", recommendation.row_offset);
-      setControl("y-phase", recommendation.y_phase_fraction.toFixed(6));
-      setControl("point-a", recommendation.point_a_s.toPrecision(9));
-      setControl("point-b", recommendation.point_b_s.toPrecision(9));
+      setControl("y-phase", recommendation.y_phase_fraction);
+      setControl("point-a", recommendation.point_a_s);
+      setControl("point-b", recommendation.point_b_s);
       setControl("points-apart", recommendation.points_apart);
       setControl("x-period-offset", recommendation.x_period_offset);
-      setControl("x-phase", recommendation.x_phase_fraction.toFixed(6));
+      setControl("x-phase", recommendation.x_phase_fraction);
       renderRegistrationRecommendation(recommendation);
       renderRegistrationTrace();
       scheduleReconstruction(0);
@@ -689,6 +702,46 @@
       );
     } catch (error) {
       renderRegistrationRecommendation(null);
+      setStatus("reconstruction-status", error.message || String(error), "error");
+    }
+  }
+
+  function refreshStepTracking() {
+    const offsets = state.stepOffsets;
+    const available = !isLine() && !!state.reconstruction && !reconstructionQueued;
+    const button = byId("step-refine");
+    button.disabled = !available && (!offsets || isLine());
+    button.textContent = offsets ? "Reset shifts" : "Refine windows";
+    button.title = offsets ? "Remove all local shifts and use the fixed sampling windows." :
+      "Adjust centers within each row by up to 40% of a point period. Inspect the readings after refinement.";
+    byId("step-export").disabled = !available;
+    const note = byId("step-local-note");
+    note.hidden = !offsets;
+    if (!offsets) return;
+    let shifted = 0, max = 0;
+    for (const v of offsets) {
+      if (v !== 0) shifted++;
+      max = Math.max(max, Math.abs(v));
+    }
+    note.textContent = shifted.toLocaleString()+" windows shifted by up to "+inspect.formatMs(max)+
+      ". Estimated from the trace. Save as v5 or reset shifts for older versions.";
+  }
+
+  function toggleStepTracking() {
+    if (isLine() || reconstructionQueued || !state.prepared) return;
+    try {
+      if (state.stepOffsets) {
+        state.stepOffsets = null;
+      } else {
+        const params = summaryParams();
+        const offsets = api.stepTracking.refine(state.prepared.time_s, state.prepared.values, params);
+        api.reconstruction.solvePhaseWindowTiming({...params,step_offsets_s:offsets});
+        state.stepOffsets = offsets;
+      }
+      renderRegistrationRecommendation(null);
+      registrationTools.checkpoint();
+      scheduleReconstruction(0);
+    } catch (error) {
       setStatus("reconstruction-status", error.message || String(error), "error");
     }
   }
@@ -726,6 +779,7 @@
     if (reconstructionTimer != null) clearTimeout(reconstructionTimer);
     reconstructionQueued = true;
     byId("open-inspector").disabled=true;
+    byId("step-refine").disabled=byId("step-export").disabled=true;
     for (const id of ["save-project-button","export-raw-button","line-export","counts-export"]) byId(id).disabled = true;
     byId("continue-analysis").disabled = document.querySelector('.stage-button[data-stage="4"]').disabled = true;
     setStatus("reconstruction-status", "Updating reconstruction…");
@@ -775,6 +829,7 @@
       setStatus("reconstruction-status", error.message || String(error), "error");
     }
     lines.render();
+    refreshStepTracking();
     refreshCoverage();
     registrationTools?.refresh();
     renderRegistrationTrace();
@@ -1151,6 +1206,7 @@
     setControl("first-row-direction", params.first_row_ltr ? "ltr" : "rtl");
     setControl("reconstruction-method", saved.method === "continuous_line" ? saved.method : "dual_offset_phase_window");
     lines.reset(isLine() ? params : null);
+    state.stepOffsets = params.step_offsets_s || null;
     if (!isLine()) {
       setControl("row-a", params.row_a_s);
       setControl("row-b", params.row_b_s);
@@ -1289,6 +1345,7 @@
 
   function commitLoadedSource(source, rawBytes, filename, preferredSignal) {
     lines.reset();
+    state.stepOffsets = null;
     closeInspection();
     registrationPlotController.autoscale();
     registrationTools?.reset();
@@ -1483,6 +1540,7 @@
     if (isLine()) return lines.params();
     return {
       ...baseReconstructionParams(),
+      ...(state.stepOffsets ? {step_offsets_s:state.stepOffsets} : {}),
       y_phase_fraction: Number(byId("y-phase").value),
       x_period_offset: Number(byId("x-period-offset").value),
       x_phase_fraction: Number(byId("x-phase").value),
@@ -1787,6 +1845,8 @@
     registrationPlotController = new api.interactivePlot.TracePlotController(byId("registration-trace-canvas"), {
       onMarkerMove(id, value, finished) {
         if (isLine()) return lines.moveMarker(id, value, finished);
+        state.stepOffsets = null;
+        renderRegistrationRecommendation(null);
         setControl(id, Number(value).toPrecision(9));
         renderRegistrationTrace();
         scheduleReconstruction(finished ? 0 : 55);
@@ -1906,14 +1966,20 @@
     byId("registration-apply-axes").addEventListener("click", () => applyAxisFields("registration", registrationPlotController));
     lines.bind();
     byId("recommend-registration-button").addEventListener("click", () => {
-      if (!isLine()) return recommendRegistration();
-      setStatus("reconstruction-status","Checking line timing and flyback…");
+      const lineMode=isLine();
+      setStatus("reconstruction-status",lineMode ? "Checking line timing and flyback…" : "Checking step timing and sampling windows…");
       const button=byId("recommend-registration-button");
       button.disabled=true;
       setTimeout(()=>{
-        try { if (isLine()) recommendRegistration(); }
+        try { if (isLine()===lineMode) recommendRegistration(); }
         finally { button.disabled=!state.prepared; }
       },35);
+    });
+    byId("step-refine").addEventListener("click", toggleStepTracking);
+    byId("step-export").addEventListener("click", () => {
+      if (reconstructionQueued || state.reconstruction?.method!=="dual_offset_phase_window") return;
+      downloadText(api.exporting.stepTimingCsv(state.reconstructionParams,state.reconstruction),
+        sourceStem()+"_step_timing.csv","text/csv;charset=utf-8");
     });
     byId("line-export").addEventListener("click", () => {
       if (state.reconstruction?.method!=="continuous_line") return;
@@ -1983,6 +2049,8 @@
     });
 
     byId("window-mode").addEventListener("change", () => {
+      state.stepOffsets=null;
+      renderRegistrationRecommendation(null);
       syncReconstructionControls();
       renderRegistrationTrace();
       scheduleReconstruction(0);
@@ -1998,9 +2066,8 @@
           ? "change"
           : "input";
       byId(id).addEventListener(eventName, () => {
-        if (id === "map-rows" || id === "map-cols" || id === "scan-pattern" || id === "first-row-direction") {
-          renderRegistrationRecommendation(null);
-        }
+        if (!["scan-pattern","first-row-direction","phase-aggregation"].includes(id)) state.stepOffsets=null;
+        renderRegistrationRecommendation(null);
         renderRegistrationTrace();
         scheduleReconstruction(eventName === "change" ? 0 : 80);
       });

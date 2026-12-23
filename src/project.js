@@ -6,7 +6,8 @@
   const PROJECT_JSON_PATH="project.json";
   const RAW_CSV_PATH="source/raw_timeseries.csv";
   const LINE_SCHEMA="map-reconstruction-project-v4";
-  const SCHEMAS=new Set(["map-reconstruction-project-v1","map-reconstruction-project-v2","map-reconstruction-project-v3",LINE_SCHEMA]);
+  const STEP_OFFSETS_SCHEMA="map-reconstruction-project-v5";
+  const SCHEMAS=new Set(["map-reconstruction-project-v1","map-reconstruction-project-v2","map-reconstruction-project-v3",LINE_SCHEMA,STEP_OFFSETS_SCHEMA]);
 
   function u16(view,o){return view.getUint16(o,true);}
   function u32(view,o){return view.getUint32(o,true);}
@@ -126,9 +127,17 @@
   }
 
   function preparationFromProject(root,signal){
-    if(root.schema!=="map-reconstruction-project-v3"&&root.schema!==LINE_SCHEMA)return api.preparation.normalizeConfig({});
+    if(root.schema!=="map-reconstruction-project-v3"&&root.schema!==LINE_SCHEMA&&root.schema!==STEP_OFFSETS_SCHEMA)return api.preparation.normalizeConfig({});
     const payload=root.preparation;
     if(!payload||typeof payload!=="object")throw new Error("Invalid project preparation.");
+    const corrected=root.schema===STEP_OFFSETS_SCHEMA;
+    if(corrected&&(payload.signal!==signal||typeof payload.apply_baseline!=="boolean"||
+       typeof payload.invert_signal!=="boolean"||!Object.values(api.preparation.MODES).includes(payload.baseline_model)||
+       ![payload.constant_baseline,payload.rolling_quantile,payload.rolling_window_s].every(Number.isFinite)||
+       !Array.isArray(payload.manual_regions)||!payload.manual_regions.every(r=>Number.isFinite(r?.start_s)&&Number.isFinite(r?.end_s))||
+       (payload.value_gate!==null&&![payload.value_gate?.min,payload.value_gate?.max].every(Number.isFinite)))){
+      throw new Error("Invalid version 5 project preparation.");
+    }
     if((payload.signal||signal)!==signal)throw new Error("Project preparation signal must match source.signal.");
     const nested=payload.dark_correction&&typeof payload.dark_correction==="object"?payload.dark_correction:{};
     const regions=payload.manual_regions||nested.manual_regions||[];
@@ -136,6 +145,10 @@
     if(payload.value_gate!=null){
       if(typeof payload.value_gate!=="object"||payload.value_gate.min==null||payload.value_gate.max==null)throw new Error("Invalid preparation.value_gate.");
       gateEnabled=true;gateMin=Number(payload.value_gate.min);gateMax=Number(payload.value_gate.max);
+    }else if(corrected){
+      // Remember inactive limits without enabling the gate on reopen.
+      if(Number.isFinite(payload.value_gate_min))gateMin=payload.value_gate_min;
+      if(Number.isFinite(payload.value_gate_max))gateMax=payload.value_gate_max;
     }
     return api.preparation.normalizeConfig({
       dark_correction_mode:payload.baseline_model||payload.mode||nested.mode||"none",
@@ -176,6 +189,25 @@
     });
   }
 
+  // v5 records the corrections in acquisition order. Do not silently coerce
+  // missing JSON numbers (notably null) into valid anchors or zero shifts.
+  function checkStepProject(geometry,registration){
+    const {rows,columns,scan_pattern,first_row_ltr,aggregation}=geometry;
+    if(!Number.isInteger(rows)||rows<1||!Number.isInteger(columns)||columns<1||
+       typeof first_row_ltr!=="boolean"||!["same_direction","serpentine"].includes(scan_pattern)||
+       !["median","mean"].includes(aggregation)){
+      throw new Error("Invalid corrected step project geometry.");
+    }
+    const keys=["row_a_s","row_b_s","rows_apart","row_offset","y_phase_fraction","point_a_s",
+      "point_b_s","points_apart","x_period_offset","x_phase_fraction","window_fraction"];
+    if(!keys.every(key=>Number.isFinite(registration[key]))||
+       !["fraction","fixed_duration"].includes(registration.window_mode)||
+       (registration.window_mode==="fraction" ? registration.window_duration_s!==null : !Number.isFinite(registration.window_duration_s))||
+       !Array.isArray(registration.step_offsets_s)){
+      throw new Error("Invalid corrected step registration.");
+    }
+  }
+
   function validateProject(root){
     if(!root||typeof root!=="object"||Array.isArray(root))throw new Error("Project metadata must be an object.");
     if(!SCHEMAS.has(root.schema))throw new Error("Unsupported Map Reconstruction project schema: "+JSON.stringify(root.schema));
@@ -186,6 +218,12 @@
     if(typeof source.signal!=="string"||!source.signal)throw new Error("Invalid project source signal.");
     if(typeof source.sha256!=="string"||!/^[0-9a-f]{64}$/.test(source.sha256))throw new Error("Invalid project field source.sha256.");
     const method=registration.method;
+    const corrected=root.schema===STEP_OFFSETS_SCHEMA;
+    if(corrected!==Object.prototype.hasOwnProperty.call(registration,"step_offsets_s")||
+       (corrected&&method!=="dual_offset_phase_window")){
+      throw new Error("Version 5 requires Phase Window with step_offsets_s. Other schemas cannot contain step_offsets_s.");
+    }
+    if(corrected)checkStepProject(geometry,registration);
     if((root.schema===LINE_SCHEMA)!==(method==="continuous_line"))throw new Error("Version 4 projects require continuous line registration and vice versa.");
     if(!["dual_offset","dual_offset_phase_window","continuous_line"].includes(method))throw new Error("Unsupported Map Reconstruction registration method.");
     if(root.schema==="map-reconstruction-project-v1"&&method!=="dual_offset")throw new Error("Version 1 projects must use Legacy Dual Offset.");
@@ -217,8 +255,10 @@
         y_phase_fraction:Number(registration.y_phase_fraction),x_period_offset:Number(registration.x_period_offset),
         x_phase_fraction:Number(registration.x_phase_fraction),window_mode:registration.window_mode,
         window_fraction:Number(registration.window_fraction),window_duration_s:registration.window_duration_s,
-        aggregation:geometry.aggregation
+        aggregation:geometry.aggregation,
+        ...(corrected?{step_offsets_s:registration.step_offsets_s}:{})
       }));
+      if(corrected)api.reconstruction.solvePhaseWindowTiming(reconstructionParams);
     }
     if(rows===0){
       if(reconstructionParams.row_offset!==0||rawPointOffset!==0)throw new Error("Invalid project offsets for unset geometry.");
@@ -309,9 +349,12 @@
     const processing=api.processing.normalizeConfig(options.processing||{});
     const method=options.method;
     const continuous=method==="continuous_line";
-    const params=continuous?api.continuous.normalizeParams(options.reconstructionParams):options.reconstructionParams;
+    const corrected=Object.prototype.hasOwnProperty.call(options.reconstructionParams,"step_offsets_s");
+    if(corrected&&method!=="dual_offset_phase_window")throw new Error("Step offsets require Phase Window registration.");
+    const params=continuous?api.continuous.normalizeParams(options.reconstructionParams):
+      corrected?api.reconstruction.normalizePhaseWindowParams(options.reconstructionParams):options.reconstructionParams;
     const nondefault=hasNondefaultPreparation(prep);
-    const schema=continuous?LINE_SCHEMA:nondefault?"map-reconstruction-project-v3":(method==="dual_offset_phase_window"?"map-reconstruction-project-v2":"map-reconstruction-project-v1");
+    const schema=continuous?LINE_SCHEMA:corrected?STEP_OFFSETS_SCHEMA:nondefault?"map-reconstruction-project-v3":(method==="dual_offset_phase_window"?"map-reconstruction-project-v2":"map-reconstruction-project-v1");
     const hash=await sha256Hex(rawBytes);
     const registration=continuous?{
       method,start_s:params.start_s,period_s:params.period_s,active_s:params.active_s,
@@ -323,6 +366,7 @@
     if(method==="dual_offset")registration.point_offset=params.point_offset;
     else if(!continuous)Object.assign(registration,{y_phase_fraction:params.y_phase_fraction,x_period_offset:params.x_period_offset,x_phase_fraction:params.x_phase_fraction,
       window_mode:params.window_mode,window_fraction:params.window_fraction,window_duration_s:params.window_duration_s});
+    if(corrected)registration.step_offsets_s=Array.from(params.step_offsets_s);
     const root={
       schema,application:{name:"Map Reconstruction",version:String(options.applicationVersion||"web-prototype")},
       created_at:new Date().toISOString(),
@@ -332,7 +376,14 @@
       registration,processing:{...processing},display:{flip_y:Boolean(options.flipY)}
     };
     if(continuous)Object.assign(root.geometry,{width_mm:params.width_mm,height_mm:params.height_mm,axis_unit:params.axis_unit});
-    if(nondefault||continuous){root.map_processing={...processing};root.preparation=preparationToProject(prep,options.signal);}
+    if(nondefault||continuous||corrected){root.map_processing={...processing};root.preparation=preparationToProject(prep,options.signal);}
+    if(corrected){
+      if(!prep.value_gate_enabled){
+        if(Number.isFinite(prep.value_gate_min))root.preparation.value_gate_min=prep.value_gate_min;
+        if(Number.isFinite(prep.value_gate_max))root.preparation.value_gate_max=prep.value_gate_max;
+      }
+      validateProject(root);
+    }
     const json=textEncoder.encode(JSON.stringify(root,null,2));
     return Object.freeze({bytes:buildStoredZip([{name:PROJECT_JSON_PATH,data:json},{name:RAW_CSV_PATH,data:rawBytes}]),metadata:root});
   }

@@ -29,7 +29,7 @@ Output: prepared signal, baseline and normalized preparation configuration.
 
 - `src/reconstruction.js` — reconstruction strategy implementations and timing semantics
 - `src/registration.js` — geometry-driven registration recommendation
-
+- `src/step_tracking.js` — optional constrained time shifts in acquisition order
 - `src/continuous.js` — validation, time bins, coverage and resolution comparisons
 - `src/line_registration.js` — line cadence, return matching and drift estimation
 - `src/line_controls.js` — line-specific controls, overlays and diagnostics

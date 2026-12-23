@@ -19,7 +19,7 @@ The application is organized as four independent scientific stages:
 
 Raw imported data remains authoritative. Display controls do not mutate stored scientific arrays.
 
-## Inspecting a reconstruction (v0.4.0)
+## Inspecting a reconstruction (v0.5.0)
 
 Hover over a pixel to read its value and count. Click it to see the contributing timestamps, a crosshair on both maps and statistics for the prepared readings. **Locate missing** follows actual zero-count windows. **Max raw gap** locates the longest interval between any two recording timestamps, including pauses and return motion.
 
@@ -144,18 +144,9 @@ The software validates the hard mathematical constraints above, but it cannot pr
 
 ## Step registration recommendation
 
-After entering the map geometry, **Recommend registration** estimates an initial Y period, X period and sampling phase from the prepared trace.
+**Recommend registration** estimates the fixed step timing. Enter the measured rows and columns first. The estimator checks several repeats of the point and row periods, looks for a recurring pause or return and evaluates possible first windows across the full recording. It respects both fractional and fixed-duration widths. Review the first, middle and last rows even with full coverage.
 
-The recommendation is intentionally a starting point, not an oracle:
-
-1. the trace is resampled to a bounded uniform representation;
-2. an edge-strength trace is derived from the normalized signal;
-3. Y-period autocorrelation is searched near `duration / rows`;
-4. X-period autocorrelation is searched near `T_y / columns`;
-5. candidate phases are scored to prefer stable pixel centers with transitions around them;
-6. the result is converted to YA/YB/XA/XB, phase and X-offset parameters.
-
-A confidence label is shown. The user can then refine anchors numerically or by dragging YA/YB/XA/XB on the trace. The recommendation does not continuously overwrite manual edits.
+If the centers drift slightly off the dwell plateaus, try **Refine windows**. This optional fit adds a bounded time shift to each eligible window. Its width and aggregation stay the same. **Step timing CSV** lists every shift and the original sample count. Use **Reset shifts** to return to the fixed anchors, or **Undo** to reverse an edit. Both fits are estimates from the signal. Confirm absolute positions against controller records where available.
 
 ## Import support
 
@@ -200,13 +191,14 @@ Maps support:
 
 ## Projects and compatibility
 
-`.hmmap` is a ZIP-based project container containing `project.json` and the embedded raw source CSV. The Web application reads project schemas v1 through v4 and verifies the embedded source SHA-256.
+`.hmmap` is a ZIP-based project container containing `project.json` and the embedded raw source CSV. The Web application reads project schemas v1 through v5 and verifies the embedded source SHA-256.
 
-New projects use the existing schema family:
+The timing model and preparation determine the saved version.
 
-- v2 for Phase Window with default Signal Preparation;
-- v3 for Phase Window with non-default Signal Preparation
-- v4 for Continuous line, including resolved offsets and preparation.
+- v2 for fixed Phase Window with default Signal Preparation
+- v3 for fixed Phase Window with non-default Signal Preparation
+- v4 for Continuous line with its resolved offsets and preparation
+- v5 for Phase Window with local shifts and preparation. Choose **Reset shifts** before saving for an older reader. This removes the local corrections.
 
 A project embeds the source CSV. Keep projects and measurement reports private when working with confidential data.
 

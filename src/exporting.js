@@ -62,6 +62,31 @@
     return lines.join("\n") + "\n";
   }
 
+  function stepTimingCsv(params, result) {
+    if (!result || result.method !== "dual_offset_phase_window" || !params ||
+        result.rows !== params.rows || result.cols !== params.cols) {
+      throw new Error("Step timing export requires a matching Phase Window reconstruction.");
+    }
+    const timing = result.timing, shifts = timing.step_offsets_s;
+    const lines = [
+      "row_index_0,acquired_col_index_0,display_col_index_0,fixed_center_s,offset_s,center_s,start_s,end_exclusive_s,samples",
+    ];
+    const bounds = [0, 0];
+    for (let r = 0; r < result.rows; r++) {
+      const reverse = (params.first_row_ltr === false) !== (params.scan_pattern === "serpentine" && r % 2 === 1);
+      const first = timing.row0_s + r * timing.row_period_s + timing.first_window_center_phase_s;
+      for (let c = 0; c < result.cols; c++) {
+        const col = reverse ? result.cols - c - 1 : c;
+        const fixed = first + c * timing.point_period_s;
+        const shift = shifts ? shifts[r * result.cols + c] : 0;
+        api.reconstruction.phaseInterval(params, timing, r, c, bounds, 0);
+        lines.push([r, c, col, fixed, shift, fixed + shift, bounds[0], bounds[1],
+          result.sample_counts[r * result.cols + col]].join(","));
+      }
+    }
+    return lines.join("\n") + "\n";
+  }
+
   function preparedCsv(prepared, rawValues) {
     if (!prepared || !rawValues || prepared.time_s.length !== rawValues.length) {
       throw new Error("Prepared export requires matching raw and prepared arrays.");
@@ -148,6 +173,14 @@
         flip_y_display: Boolean(current.flipY),
         qc: current.result ? current.result.qc : null,
         warnings: current.result ? Array.from(current.result.warnings || []) : [],
+      };
+    } else if (current.method === "dual_offset_phase_window" && current.params?.step_offsets_s) {
+      metadata.reconstruction = {
+        method: current.method,
+        ...current.params,
+        step_offsets_s: Array.from(current.params.step_offsets_s),
+        step_offset_order: "Acquisition order, row by row, before scan orientation",
+        flip_y_display: Boolean(current.flipY),
       };
     }
     return metadata;
@@ -332,6 +365,17 @@
         "Aggregation: " + titleWords(aggregation),
         "Point-train slack / row: " + rowSlack,
       );
+      if (params.step_offsets_s) {
+        let min = Infinity, max = -Infinity;
+        for (const shift of params.step_offsets_s) {
+          min = Math.min(min, shift);
+          max = Math.max(max, shift);
+        }
+        registration.push(
+          "Per-point timing offsets in acquisition order (s): " + formatGeneral(min) + " to " + formatGeneral(max),
+          "The project and Step timing CSV retain the individual window corrections.",
+        );
+      }
     }
 
     const prepLines = [
@@ -435,6 +479,7 @@
     formatGeneral,
     matrixCsv,
     lineTimingCsv,
+    stepTimingCsv,
     preparedCsv,
     preparationToDict,
     processedMetadata,
