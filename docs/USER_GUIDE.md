@@ -4,6 +4,10 @@
 
 After import, check the raw trace above the table. The file, signal and current map dimensions or sample count remain visible at the top. Hover over the file name to read it in full.
 
+Drop a table or a project in either drop area. Once a prepared signal is available, **Go straight to Reconstruction** uses the current signal and preparation settings. Open Signal Preparation first to review those settings.
+
+Use the header selector for **System**, **Light** or **Dark**. Figures keep a light plotting surface in every theme. Drag the divider or focus it and use the arrow keys to resize the desktop controls. Double-click or press Enter to restore the default width. These preferences stay in this browser when local storage is available.
+
 ### HappyMeasure CSV
 
 Click **Open data** and select a HappyMeasure `single-v2` CSV. The application detects this format automatically, shows the source summary and selects `Current_A` by default when that signal exists.
@@ -171,7 +175,15 @@ Map navigation:
 
 ### Trace a pixel
 
-Hover over the value or count map to read the underlying pixel, including in Smooth mode. Click to center crosshairs on that cell and inspect its sampling window. The trace shows the selected samples in red. When preparation changes the signal, the raw series is also shown in blue. The statistics use the prepared values, with standard deviation calculated over the population of readings in the window. Indices start at 1. Flip Y changes the view and preserves the original row numbers. Use the corner button to maximize a plot and Esc to restore it.
+Hover over the value or count map to read the underlying pixel, including in Smooth mode. Click either map or choose **Inspect pixel**. Edit Row and Column or use the arrow keys while the map has focus. Indices start at 1. Flip Y changes the view and preserves the original row numbers. Use the corner button to maximize a plot and Esc to restore it.
+
+**Prepared samples** plots the recorded times relative to the center of the original window. Blue dots fall inside the selected window, gray dots outside. Dense traces retain the extrema per display column. Calculations use every included reading. **Full trace tools** opens the time overview, axis controls and the full recording with selected samples highlighted in red. When preparation changes the signal, this view also shows the raw series in blue. The statistics use the prepared values and population standard deviation.
+
+### Preview a timing shift
+
+1. Select the same feature near the start, middle and end of the scan in turn. Use **Shift all rows** to try an earlier (negative) or later (positive) start. Enter milliseconds or drag within half a point period in Step, or half a bin in Continuous.
+2. Compare the original and trial maps on their shared color scale. The table shows the selected pixel's sample count and value, plus the total number of empty pixels. The coverage bar describes the original reconstruction. Dashed edges mark the original sampling window. Click another pixel to check the same shift elsewhere. The trial uses measured samples exclusively, including when a gap display preview was previously active.
+3. Check that the selected readings correspond to the intended dwell or forward motion. A lower missing count can result from including a transition or a return pass. **Discard**, Esc or leaving Reconstruction cancels an unapplied trial. **Apply shift** updates both Step row anchors together or the first Continuous start while preserving line offsets. **Undo** or Ctrl/Cmd+Z outside an edit field restores the previous registration in one step.
 
 **Valid pixels** counts nonempty windows. **Missing pixels** and **Single sample** report counts and shares of all requested pixels. **Max raw gap** locates the longest time between consecutive imported timestamps anywhere in the file, including flyback and idle time. **Longest interval** uses the forward pass of each continuous line and includes the time before its first reading and after its last. Neither interval necessarily contains an empty pixel.
 
@@ -207,7 +219,7 @@ The toolbar above the plots uses processed values at measured pixel centers. **C
 - **ROI** — Drag opposite corners of a rectangle, drag from the center to the rim of a circle, or click polygon vertices and choose **Finish**. The map uses physical pixel spacing for circles when both physical axes are active. Statistics give equal weight to all measured pixels with finite processed values. **Missing** counts empty bins. **Excluded** counts measured bins whose processed value is non-finite.
 - **Profile** — Choose **Horizontal** or **Vertical**, then click or drag on the map or enter a one-based row or column number. The graph follows increasing column or row indices and leaves gaps at missing or excluded pixels.
 - **Brush range** — Drag across the distribution to highlight all measured pixels in the selected value range in gold. Both endpoints are included.
-- **Before / after** — Compare the reconstructed and processed maps side by side. Zoom or pan either view. Each map shows its own scale and color limits.
+- **Before / after** — Compare the reconstructed and processed maps side by side. Zoom or pan either view. Click to pin both crosshairs. Use arrow keys to move and **Trace to source** or Enter on the map to inspect the prepared readings. The maps start with independent color limits. When units match, the readout includes After minus Before and **Match After scale** uses the processed limits for both maps. Values beyond those limits saturate visually. Normalization, custom expressions and logarithmic scales disable this option.
 
 ROI standard deviation uses the population formula, dividing by the number of included pixels. Uniformity is `100 × (1 − σ / |mean|)`. It can be negative for highly variable data and is undefined when the mean is zero.
 

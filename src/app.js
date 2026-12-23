@@ -2,6 +2,7 @@
   "use strict";
 
   const api = root.MapReconstructionWeb;
+  const appVersion = "0.4.0";
   const state = {
     source: null,
     rawBytes: null,
@@ -137,7 +138,10 @@
       node.classList.toggle("active", node.id === "stage-" + stage);
     });
     document.querySelectorAll(".stage-button").forEach(node => {
-      node.classList.toggle("active", Number(node.dataset.stage) === stage);
+      const active=Number(node.dataset.stage)===stage;
+      node.classList.toggle("active", active);
+      if(active)node.setAttribute("aria-current","step");
+      else node.removeAttribute("aria-current");
     });
     if (stage === 1) importPlot();
     if (stage === 2) renderTrace();
@@ -1621,7 +1625,7 @@
         preparation: preparationConfig(),
         processing: analysisConfig(),
         flipY: state.flipY,
-        applicationVersion: "0.4.0",
+        applicationVersion: appVersion,
       });
       downloadBlob(
         new Blob([result.bytes], { type: "application/zip" }),
@@ -1837,7 +1841,9 @@
       input.click();
     });
     byId("csv-file").addEventListener("change", event => {
-      loadFile(event.target.files && event.target.files[0]);
+      const file=event.target.files?.[0];
+      if(file && /\.hmmap$/i.test(file.name))return loadProjectFile(file);
+      loadFile(file);
     });
     byId("project-file").addEventListener("change", event => {
       loadProjectFile(event.target.files && event.target.files[0]);
@@ -2087,6 +2093,7 @@
       state,displayUnit:currentDisplayUnit,mapOptions:valueMapOptions,downloadBlob,sourceStem
     });
     api.shell.init({renderAnalysis,state});
+    byId("app-version").textContent="v"+appVersion;
     syncPreparationControls();
     syncReconstructionControls();
     syncAnalysisControls();

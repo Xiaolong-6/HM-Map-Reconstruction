@@ -9,7 +9,7 @@
 <body>
   <div class="topbar">
   <nav class="workflow" aria-label="Map Reconstruction workflow">
-    <button class="stage-button active" data-stage="1">1 <span>Import Data</span></button>
+    <button class="stage-button active" data-stage="1" aria-current="step">1 <span>Import Data</span></button>
     <button class="stage-button" data-stage="2" disabled>2 <span>Signal Preparation</span></button>
     <button class="stage-button" data-stage="3" disabled>3 <span>Reconstruction</span></button>
     <button class="stage-button" data-stage="4" disabled>4 <span>Map Analysis</span></button>
@@ -52,7 +52,11 @@
         <details><summary>Source metadata</summary><pre id="metadata-view">{}</pre></details>
       </aside>
       <section class="workspace">
-        <div class="workspace-heading"><div><p class="eyebrow">Input</p><h2>Data preview</h2></div><div id="import-status" class="status">Open a data file or project.</div></div>
+        <div class="workspace-heading">
+          <h2 id="import-title">Data preview</h2>
+          <h2 id="welcome-title">HM Map Reconstruction <span id="app-version"></span></h2>
+          <div id="import-status" class="status" role="status">Files are processed locally in your browser.</div>
+        </div>
         <div id="import-trace" hidden>
           <div class="panel-inline-heading"><h3 id="import-trace-label">Raw signal</h3><span id="import-span"></span></div>
           <canvas id="import-canvas" aria-label="Raw signal overview"></canvas>
@@ -197,7 +201,11 @@
         <button id="continue-analysis" class="primary-button" disabled>Continue to Map Analysis →</button>
       </aside>
       <section class="workspace reconstruction-workspace">
-        <div class="workspace-heading"><h2>Reconstruction</h2><div id="reconstruction-status" class="status">Drag YA/YB/XA/XB or edit values.</div></div>
+        <div class="workspace-heading">
+          <h2>Reconstruction</h2>
+          <div id="reconstruction-status" class="status">Drag YA/YB/XA/XB or edit values.</div>
+          <div id="preview-status" class="status warn" role="status" hidden>Timing preview · Leaving discards this shift</div>
+        </div>
         <div class="quality-panel" id="quality" aria-label="Reconstruction quality" hidden></div>
         <div class="map-view-toolbar">
           <div id="gap-nav" hidden>

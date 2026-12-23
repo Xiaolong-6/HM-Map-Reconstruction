@@ -203,6 +203,8 @@ summary:hover { color:var(--accent); }
   border-color:var(--accent); background:var(--accent-soft); color:var(--accent);
 }
 #stage-1 .workspace { display:flex; flex-direction:column; gap:12px; }
+#welcome-title { display:none; }
+#app-version { font-size:12px; color:var(--muted); font-weight:500; letter-spacing:0; }
 #import-welcome { display:none; flex:1; padding:20px; min-height:284px; }
 #import-welcome svg { color:var(--accent); margin-bottom:20px; }
 #import-welcome h3 { font-size:19px; letter-spacing:-.35px; color:var(--text); }
@@ -210,6 +212,9 @@ summary:hover { color:var(--accent); }
 #import-welcome .file-actions { width:min(270px,100%); }
 #stage-1 #import-trace[hidden] + .data-preview.empty { display:none; }
 #stage-1 #import-trace[hidden] + .data-preview.empty + #import-welcome { display:flex; }
+#stage-1:has(#import-trace[hidden] + .data-preview.empty) :is(.control-panel,.panel-resizer,#import-title) { display:none; }
+#stage-1:has(#import-trace[hidden] + .data-preview.empty) #welcome-title { display:block; }
+#stage-1:has(#import-trace[hidden] + .data-preview.empty) .workspace { grid-column:1/-1; height:100%; }
 #import-trace { flex:1 0 210px; min-height:0; }
 #import-trace .panel-inline-heading { font-size:12px; color:var(--muted); flex-wrap:wrap; gap:5px; }
 #import-trace h3 { color:var(--text); }
@@ -324,7 +329,7 @@ button.metric.attention:hover { background:var(--warning-soft); text-decoration:
 #trace-overview { display:block; touch-action:none; cursor:crosshair; background:#f7fafe; width:100%; height:32px; flex:none; }
 #trace-overview:focus-visible,.map-card canvas:focus-visible { outline:2px solid #275fe6; outline-offset:-2px; }
 #stage-3 #registration-trace-canvas { flex:1; min-height:0; height:0; }
-#gap-nav,#gap-tools { display:inline-flex; align-items:center; gap:5px; }
+#gap-nav,#gap-tools { display:inline-flex; align-items:center; gap:5px; flex-wrap:wrap; }
 #gap-nav button,#gap-widen { color:var(--accent); background:var(--accent-soft); }
 #gap-nav button[aria-pressed=true] { color:#fff; background:var(--button); border-color:var(--button); }
 #gap-preview { width:auto; min-height:28px; font-size:12px; padding:0 5px; }
@@ -424,6 +429,7 @@ button.metric.attention:hover { background:var(--warning-soft); text-decoration:
 #stage-4 .at-plot { background:white; }
 #stage-4 .at-comparing .at-plot { pointer-events:auto; }
 #stage-4 .at-comparing .distribution-card { order:-1; }
+#stage-4 .at-comparing { max-width:max(700px,200vh - 668px); margin-inline:auto; }
 #stage-4 .at-comparing #processed-map-title::before { content:"After · "; }
 #stage-4 .at-alternate #histogram-title,#stage-4 .at-alternate #histogram-canvas,#stage-4 .at-alternate #histogram-empty { visibility:hidden; }
 #stage-4 .map-card canvas.at-selecting { cursor:crosshair !important; }
@@ -653,21 +659,19 @@ button.metric.attention:hover { background:var(--warning-soft); text-decoration:
 #stage-3.shifting .control-panel {opacity:.6}
 #stage-3.shifting #map-hint,#stage-3.shifting #gap-tools,#stage-3.shifting #gap-widen,
 #stage-3.shifting #reconstruction-status {display:none}
-#stage-3.shifting .workspace-heading::after {
-  content:"Timing preview · Leaving discards this shift";
-  color:var(--warning);
-  font-size:12px;
-  font-weight:600;
-}
+#preview-status {font-weight:600}
 #stage-3.shifting #quality {opacity:.75}
 #stage-3.shifting #count-map-title {color:#2653c4}
 #stage-3.shifting #gap-detail::before {content:"Original · ";font-weight:650}
 #stage-3.inspecting #map-hint:not(.estimated) {display:none}
 #stage-3 .reconstruction-workspace:has(.map-grid) {overflow:hidden}
-@media (max-width:1180px),(max-height:790px) {
+@media (max-width:1340px),(max-height:810px) {
   #stage-3 .reconstruction-workspace:has(.map-grid) {overflow-y:auto;gap:6px}
   #stage-3 .reconstruction-workspace #timing-tools {flex-basis:247px;min-height:247px}
   #stage-3 .reconstruction-workspace #timing-tools .registration-trace-card {min-height:176px}
+}
+@media(max-width:1050px) {
+  #stage-3 .plot-toolbar .axis-menu-body {right:auto;left:0}
 }
 @media(max-width:740px) {
   #stage-3 .reconstruction-workspace:has(.map-grid) {overflow:visible}
@@ -692,5 +696,4 @@ button.metric.attention:hover { background:var(--warning-soft); text-decoration:
   }
   #pixel-inspector {display:flex;align-items:stretch;overflow:visible}
   #inspect-readout {flex-wrap:wrap}
-  #stage-3 .plot-toolbar .axis-menu-body {right:auto;left:-125px}
 }

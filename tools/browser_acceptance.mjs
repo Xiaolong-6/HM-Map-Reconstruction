@@ -197,9 +197,11 @@ await waitFor(
   "application boot"
 );
 
+await waitFor('document.getElementById("welcome-data").clientWidth>0 && !document.getElementById("open-data-button").clientWidth', "one set of welcome actions");
+await screenshot("00-welcome");
 const pickerButtonContract = await evaluate(`(() => {
   const input=document.getElementById("csv-file");
-  const button=document.getElementById("open-data-button");
+  const button=document.getElementById("welcome-data");
   let calls=0;
   const original=input.click;
   input.click=()=>{calls+=1;};
@@ -763,6 +765,39 @@ if (JSON.stringify(await evaluate(lineState))!==frozenLine ||
 }
 await layoutContract(3);
 await screenshot("05-timing-preview");
+for(const [width,height] of [[1366,768],[1024,768],[390,844],[1600,900]]) {
+  await command("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:false});
+  await sleep(140);
+  const clipped=await evaluate(`(() => {
+    const stage=document.getElementById("stage-3");
+    const panel=document.getElementById("pixel-inspector");
+    const plot=document.getElementById("px-plot");
+    const area=stage.querySelector(".workspace");
+    return [stage,panel,plot,area,document.querySelector(".topbar")].filter(
+      n=>!n.clientWidth || n.scrollWidth>n.clientWidth+1 ||
+          (getComputedStyle(n).overflowY==="hidden" && n.scrollHeight>n.clientHeight+1)
+    ).map(n=>[n.id || n.className,n.clientWidth,n.scrollWidth,n.clientHeight,n.scrollHeight]);
+  })()`);
+  if(clipped.length) throw new Error("Clipped timing tools at "+width+"px "+JSON.stringify(clipped));
+  if(width===1366)await screenshot("07-laptop");
+}
+// During a rapid drag the last painted trial is visible but cannot be committed.
+if(!await evaluate(`(() => {
+  const slider=document.getElementById("px-slider");
+  for(const shift of [10,15,-20]) {
+    slider.value=shift;
+    slider.dispatchEvent(new Event("input",{bubbles:true}));
+    if(!document.getElementById("px-apply").disabled) return false;
+  }
+  return true;
+})()`))throw new Error("Stale preview could be applied during drag.");
+await waitFor(applied+' && document.getElementById("px-ms").valueAsNumber===-5', "latest shift after rapid drag");
+await command("Input.dispatchKeyEvent",{type:"keyDown",key:"Escape",code:"Escape"});
+await command("Input.dispatchKeyEvent",{type:"keyUp",key:"Escape",code:"Escape"});
+await waitFor('document.getElementById("px-apply").disabled && !document.getElementById("pixel-inspector").hidden && !document.querySelector("#stage-3 .control-panel").inert', "Escape discards the trial but keeps the pixel");
+if(JSON.stringify(await evaluate(lineState))!==frozenLine)throw new Error("Escape changed the committed reconstruction.");
+await setValue("px-ms",5);
+await waitFor(applied, "renew timing preview");
 await click("px-discard");
 await setValue("px-slider",20);
 await waitFor(applied, "second timing preview");
@@ -955,5 +990,5 @@ console.log(JSON.stringify({
   pixelTraceRoiAndFigures: true,
   timingPreviewAndUndo: true,
   linkedMapComparison: true,
-  screenshots: ["01-import-data","02-signal-preparation","03-reconstruction","04-map-analysis"],
+  screenshots: ["00-welcome","01-import-data","02-signal-preparation","03-reconstruction","04-map-analysis","05-timing-preview","06-linked-analysis","07-laptop"],
 }, null, 2));

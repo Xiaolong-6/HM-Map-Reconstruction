@@ -49,6 +49,8 @@
       mode.setAttribute("aria-pressed",String(full));
       stage.classList.toggle("inspecting",open);
       stage.classList.toggle("shifting",dirty());
+      byId("preview-status").hidden=!dirty();
+      panel.setAttribute("aria-busy",String(timer!==null));
       byId("px-edges").hidden=!trial;
       byId("gap-preview").disabled=dirty();
       byId("gap-widen").disabled=dirty();
@@ -56,7 +58,7 @@
       stage.querySelector(".control-panel").inert=dirty();
       byId("quality").inert=dirty();
       undo.disabled=!dirty();
-      accept.disabled=!trial || pending();
+      accept.disabled=!trial || timer!==null || pending();
       byId("open-inspector").hidden=open;
     }
 
@@ -79,7 +81,7 @@
       byId("px-trial-empty").textContent=trial?.coverage.missing.length.toLocaleString("en-US")??"—";
       const note=byId("px-note"), current=candidate||cell;
       note.classList.toggle("caution",!!failure || current.count<2);
-      note.textContent=failure || (timer!==null ? "Recalculating preview…" :
+      note.textContent=failure || (timer!==null ? (trial?"Updating · showing last preview":"Recalculating preview…") :
         !current.count ? (current.outside?"Outside recording":"No samples in window") :
         current.count===1 ? "One sample · verify timing" :
         trial ? "Check alignment before applying" : "Arrow keys move the crosshair");
@@ -111,24 +113,28 @@
     function preview(ms) {
       if(!cell || pending())return;
       clearTimeout(timer);
-      timer=trial=candidate=null;
+      timer=null;
       failure="";
       full=false;
       if(ms===0) {
-        update();
-        refreshMaps();
+        discard();
         return;
       }
       if(!Number.isFinite(ms) || Math.abs(ms)>stepMs()*.5000000001) {
         failure="Enter a shift within ±"+Number((stepMs()/2).toPrecision(5))+" ms";
+        const drawn=!!trial;
+        trial=null;
+        if(drawn)refreshMaps();
       } else {
-        // Coalesce slider and keyboard changes, especially on large recordings.
+        // Keep the last pair on screen during a drag. A stale trial cannot
+        // be applied, and the sample count map need not be redrawn per tick.
         timer=setTimeout(()=>{
           timer=null;
           if(!cell||pending()){discard();return;}
           try {
             trial=simulate(state.prepared,state.signal,state.reconstructionParams,state.reconstruction,ms);
           } catch(error) {
+            trial=null;
             failure=error.message||String(error);
           }
           update();
@@ -136,7 +142,6 @@
         },75);
       }
       update();
-      refreshMaps();
     }
 
     slider.addEventListener("input",()=>{
@@ -152,7 +157,7 @@
     });
     undo.onclick=discard;
     accept.onclick=()=>{
-      if(!trial||!cell||pending())return;
+      if(!trial||!cell||timer!==null||pending())return;
       const {params}=trial,{row,col}=cell;
       discard();
       apply(params,row,col);

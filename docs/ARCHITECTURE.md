@@ -33,6 +33,9 @@ Output: prepared signal, baseline and normalized preparation configuration.
 - `src/continuous.js` — validation, time bins, coverage and resolution comparisons
 - `src/line_registration.js` — line cadence, return matching and drift estimation
 - `src/line_controls.js` — line-specific controls, overlays and diagnostics
+- `src/inspection.js`, `src/coverage.js` — one-based pixel readouts and exact sample membership
+- `src/registration_tools.js` — timing controls, view navigation and registration undo
+- `src/pixel_workbench.js`, `src/window_preview.js` — transient timing comparisons and prepared-sample display
 
 Current strategies are `dual_offset_phase_window` and `continuous_line`. Both consume the original time array and prepared values. Only the timing estimators resample a trace.
 
@@ -84,6 +87,8 @@ Do not force fundamentally different data into Phase Window by adding increasing
 ## Display separation
 
 Trace/map zoom, axis ranges, palette, color limits and legend visibility are UI state. They should not alter scientific arrays.
+
+The timing preview runs the selected reconstruction method with translated start times. Its parameters, coverage and result live outside the committed application state. Only Apply writes the timing controls and triggers a regular reconstruction. The display-only gap interpolation is excluded from both sides of this comparison. The shell stores theme and panel width separately from projects.
 
 The current `flip_y` field is persisted as display state.
 
