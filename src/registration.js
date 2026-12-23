@@ -66,98 +66,165 @@
     return Object.freeze({tMin,tMax,duration,dt,normalized,edge:smoothed});
   }
 
-  function correlationAtLag(series,lag){
-    if(!(lag>=1)||lag>=series.length-4)return -Infinity;
-    let ab=0,aa=0,bb=0,n=0;
-    const stride=Math.max(1,Math.floor((series.length-lag)/3000));
-    for(let i=0;i+lag<series.length;i+=stride){
-      const a=series[i],b=series[i+lag];
-      ab+=a*b;aa+=a*a;bb+=b*b;n+=1;
+  // Suppress isolated large jumps without erasing steps in a mostly flat trace.
+  // Limit this processing to Step. Continuous uses resampleUniform directly.
+  function stepEdges(sampled){
+    const y=sampled.normalized;
+    const edge=new Float64Array(y.length);
+    for(let i=1;i<edge.length;i++)edge[i]=Math.abs(y[i]-y[i-1]);
+    const sorted=edge.slice().sort(), peak=sorted[sorted.length-1];
+    if(!(peak>0))throw new Error("No signal contrast. Select the measured signal before recommending registration.");
+    const q80=sorted[Math.floor(0.8*edge.length)],q97=sorted[Math.floor(0.97*edge.length)];
+    // Two clipping levels. Preserve narrow, sparse transitions for X, and
+    // use stronger clipping to estimate returns that span several points.
+    const cap=Math.max(q80,0.005*q97,peak*1e-6);
+    const fineCap=Math.max(cap,Math.min(0.3*q97,6*q80));
+    function accumulate(limit){
+      let sum=0;
+      for(const value of edge)sum+=Math.min(limit,value);
+      const prefix=new Float64Array(edge.length+1);
+      for(let i=0;i<edge.length;i++)prefix[i+1]=prefix[i]+Math.min(limit,edge[i])*edge.length/sum;
+      return profile(sampled,prefix);
     }
-    if(n<16||aa<=0||bb<=0)return -Infinity;
-    return ab/Math.sqrt(aa*bb);
+    const broad=accumulate(cap);
+    return {broad,fine:fineCap===cap ? broad : accumulate(fineCap)};
   }
 
-  function estimatePeriod(series,dt,expected,minFactor,maxFactor){
-    if(!(expected>0))throw new Error("Expected period must be positive.");
-    const minLag=Math.max(2,Math.floor(expected*minFactor/dt));
-    const maxLag=Math.min(series.length-8,Math.ceil(expected*maxFactor/dt));
-    if(maxLag<=minLag)throw new Error("Trace is too short to estimate the requested period.");
-    const coarseCount=Math.min(180,Math.max(40,maxLag-minLag+1));
-    const step=Math.max(1,Math.floor((maxLag-minLag)/Math.max(1,coarseCount-1)));
-    const candidates=[];
-    for(let lag=minLag;lag<=maxLag;lag+=step)candidates.push([lag,correlationAtLag(series,lag)]);
-    if(candidates[candidates.length-1][0]!==maxLag)candidates.push([maxLag,correlationAtLag(series,maxLag)]);
-    candidates.sort((a,b)=>b[1]-a[1]);
-    let bestLag=candidates[0][0],bestScore=candidates[0][1];
-    const refineLow=Math.max(minLag,bestLag-step-2),refineHigh=Math.min(maxLag,bestLag+step+2);
-    for(let lag=refineLow;lag<=refineHigh;lag+=1){
-      const score=correlationAtLag(series,lag);
-      if(score>bestScore){bestScore=score;bestLag=lag;}
+  function profile(sampled,prefix){
+    const length=prefix.length-1;
+    // The difference between samples i-1 and i is centred at i-1/2.
+    function integral(t){
+      const x=clamp((t-sampled.tMin)/sampled.dt+1,0,length);
+      const i=Math.min(length-1,Math.floor(x));
+      return prefix[i]+(prefix[i+1]-prefix[i])*(x-i);
     }
-    const scores=candidates.map(item=>item[1]).filter(Number.isFinite);
-    const baseline=median(scores);
-    const prominence=Number.isFinite(baseline)?bestScore-baseline:0;
-    const confidence=clamp(Math.max(0,bestScore)*0.65+Math.max(0,prominence)*0.9,0,1);
-    return Object.freeze({period_s:bestLag*dt,score:bestScore,confidence,best_lag:bestLag});
+    function smooth(width){
+      const out=new Float64Array(length);
+      const w=Math.max(1,Math.round(width));
+      for(let i=w;i<length;i++)out[i]=(prefix[i+1]-prefix[i+1-w])/w-1;
+      return out;
+    }
+    return {integral,smooth};
   }
 
-  function edgeAtTime(resampled,time){
-    const coordinate=(time-resampled.tMin)/resampled.dt;
-    if(coordinate<0||coordinate>resampled.edge.length-1)return null;
-    return resampled.edge[Math.round(coordinate)];
-  }
-
-  function phaseCost(resampled,rowPeriod,pointPeriod,rows,cols,phase){
-    let centerCost=0,transitionReward=0,count=0;
-    const first=resampled.tMin+phase;
-    const scanRows=Math.min(rows+2,Math.ceil(resampled.duration/rowPeriod)+2);
-    const rowStride=Math.max(1,Math.floor(scanRows*cols/16000));
-    const offsets=[0.25,0.34,0.43];
-    for(let row=-1;row<scanRows;row+=rowStride){
-      const rowBase=first+row*rowPeriod;
-      for(let col=0;col<cols;col+=1){
-        const center=rowBase+col*pointPeriod;
-        const edge=edgeAtTime(resampled,center);
-        if(edge==null)continue;
-        centerCost+=edge;
-        let nearby=0;
-        for(const fraction of offsets){
-          const before=edgeAtTime(resampled,center-fraction*pointPeriod);
-          const after=edgeAtTime(resampled,center+fraction*pointPeriod);
-          if(before!=null)nearby=Math.max(nearby,before);
-          if(after!=null)nearby=Math.max(nearby,after);
+  // Check several repeats of each candidate. At the kth repeat a one-sample
+  // lag error corresponds to only dt/k per period. Interpolate the correlation
+  // peak, never the readings used for the map.
+  function cadence(series,expected,minFactor,maxFactor,repeats){
+    const lo=Math.max(2,expected*minFactor),hi=Math.min(series.length-16,expected*maxFactor);
+    if(!(hi>lo))throw new Error("Too few samples for automatic step timing. Check the grid and signal.");
+    const cache=new Map();
+    let full=expected<100;
+    function at(lag){
+      if(!cache.has(lag)){
+        let aa=0,bb=0,ab=0;
+        const stop=series.length-lag;
+        // Contiguous blocks avoid sampling just one phase of a regular
+        // staircase. Re-evaluate the winning region with every sample.
+        const block=full?stop:Math.max(1,Math.floor(stop/97));
+        for(let j=0;j<stop;j+=block){
+          const end=full?stop:Math.min(stop,j+block,j+100);
+          for(let i=j;i<end;i++){
+            const a=series[i],b=series[i+lag];
+            aa+=a*a;bb+=b*b;ab+=a*b;
+          }
         }
-        transitionReward+=nearby;
-        count+=1;
+        cache.set(lag,aa&&bb?ab/Math.sqrt(aa*bb):0);
+      }
+      return cache.get(lag);
+    }
+    function similarity(period){
+      let sum=0;
+      for(let k=1;k<=repeats;k++){
+        const lag=k*period,j=Math.round(lag),x=lag-j;
+        const mid=at(j),left=at(j-1),right=at(j+1);
+        sum+=mid+0.5*x*(right-left+x*(left+right-2*mid));
+      }
+      return clamp(sum/repeats,-1,1);
+    }
+    // A small preference for a full recording breaks ties between aliases.
+    let best=lo,score=-Infinity;
+    function testPeriod(p){
+      if(p<lo||p>hi)return;
+      const s=similarity(p)-0.07*Math.abs(1-p/expected);
+      if(s>score){best=p;score=s;}
+    }
+    const step=Math.max(0.25,(hi-lo)/400);
+    for(let p=lo;p<=hi;p+=step)testPeriod(p);
+    testPeriod(hi);
+    testPeriod(expected);
+    if(!full){full=true;cache.clear();score=-Infinity;}
+    for(let delta=Math.max(step,0.02*expected/repeats);delta>0.001;delta/=6){
+      const center=best;
+      for(let j=-7;j<=7;j++)testPeriod(center+j*delta/6);
+    }
+    return {lag:best,score:similarity(best)};
+  }
+
+  // Locate the gap between complete rows, allowing both a quiet pause and
+  // a fast, high-contrast return. A phase modulo Y alone cannot tell which
+  // columns belong to the return, or which row was recorded first.
+  function locateTrain(sampled,edges,rows,cols,Y,X,width){
+    const {tMin,tMax,dt}=sampled;
+    const gap=Y-cols*X;
+    const first=tMin+width/2, last=tMax-width/2-(rows-1)*Y-(cols-1)*X;
+    if(last<first-dt*1.1)throw new Error("The estimated step grid extends beyond the trace. Check Rows and Columns.");
+    const extent=Math.max(0,last-first);
+    const stride=Math.max(1,Math.ceil(rows/128));
+    const centers=[];
+    let maxContrast=0;
+    const n=clamp(Math.ceil(extent/X*16),1,4096);
+    for(let i=0;i<=n;i++){
+      const origin=first+extent*i/n;
+      let gapSum=0,trainSum=0,count=0;
+      for(let r=0;r<rows;r+=stride){
+        const left=origin+r*Y-X/2;
+        const right=left+cols*X;
+        trainSum+=edges.integral(right)-edges.integral(left);
+        if(r+1<rows){
+          gapSum+=edges.integral(left+Y)-edges.integral(right);
+          count++;
+        }
+      }
+      const active=trainSum*dt/(Math.ceil(rows/stride)*cols*X);
+      const contrast=gap>=0.45*X && count ? gapSum*dt/(count*gap)-active : 0;
+      const evidence=Math.abs(contrast);
+      maxContrast=Math.max(maxContrast,evidence);
+      centers.push({origin,evidence,contrast,active});
+    }
+    // Score full windows, including the first and last column. A candidate
+    // must not win merely by landing in a silent margin before the scan.
+    const scoringWidth=Math.min(width,0.7*X);
+    const rowCount=Math.min(rows,128);
+    const colCount=Math.min(cols,Math.floor(4096/rowCount));
+    const selected=new Float64Array(rowCount*colCount);
+    for(let i=0;i<rowCount;i++){
+      const row=Math.round(i*(rows-1)/(rowCount-1));
+      for(let j=0;j<colCount;j++){
+        const col=Math.round(j*(cols-1)/(colCount-1));
+        selected[i*colCount+j]=row*Y+col*X;
       }
     }
-    if(count<Math.max(8,Math.min(rows*cols,32)))return Infinity;
-    return centerCost/count-0.32*transitionReward/count;
-  }
-
-  function estimateCenterPhase(resampled,rowPeriod,pointPeriod,rows,cols){
-    const coarse=128;
-    let bestPhase=0,bestCost=Infinity;
-    const costs=[];
-    for(let i=0;i<coarse;i+=1){
-      const phase=rowPeriod*i/coarse;
-      const cost=phaseCost(resampled,rowPeriod,pointPeriod,rows,cols,phase);
-      costs.push(cost);
-      if(cost<bestCost){bestCost=cost;bestPhase=phase;}
+    function stability(origin){
+      let inner=0,total=0;
+      for(let i=0;i<selected.length;i++){
+        const center=origin+selected[i];
+        inner+=edges.integral(center+scoringWidth/2)-edges.integral(center-scoringWidth/2);
+        total+=edges.integral(center+X/2)-edges.integral(center-X/2);
+      }
+      return total>0 ? 1-inner*X/(total*scoringWidth) : -1;
     }
-    const halfStep=rowPeriod/coarse;
-    for(let i=-48;i<=48;i+=1){
-      let phase=bestPhase+i*halfStep/48;
-      phase=((phase%rowPeriod)+rowPeriod)%rowPeriod;
-      const cost=phaseCost(resampled,rowPeriod,pointPeriod,rows,cols,phase);
-      if(cost<bestCost){bestCost=cost;bestPhase=phase;}
+    function rank(candidate){
+      const support=candidate.evidence/Math.max(0.35,maxContrast)*clamp((maxContrast-0.15)/0.3,0,1);
+      const stabilityScore=stability(candidate.origin);
+      return {...candidate,stability:stabilityScore,score:stabilityScore+0.38*support+0.08*Math.min(1,candidate.active)};
     }
-    const finite=costs.filter(Number.isFinite);
-    const typical=median(finite),q25=quantile(finite,0.25);
-    const contrast=Number.isFinite(typical)&&typical>0?clamp((typical-bestCost)/typical,0,1):0;
-    const separation=Number.isFinite(q25)&&q25>0?clamp((q25-bestCost)/q25,0,1):0;
-    return Object.freeze({phase_s:bestPhase,cost:bestCost,confidence:clamp(0.6*contrast+0.4*separation,0,1)});
+    let best;
+    for(const entry of centers){
+      const candidate=rank(entry);
+      if(!best||candidate.score>best.score)best=candidate;
+    }
+    return best;
   }
 
   function confidenceLabel(value){
@@ -166,63 +233,77 @@
     return "low";
   }
 
-  function recommend(time,values,geometry,options){
+  function recommend(time,values,geometry,options={}){
     const rows=Number(geometry&&geometry.rows),cols=Number(geometry&&geometry.cols);
     if(rows*cols>1000000)throw new Error("Map size exceeds the 1,000,000-pixel reconstruction limit.");
     if(!Number.isInteger(rows)||rows<1||!Number.isInteger(cols)||cols<1){
       throw new Error("Enter positive integer Rows and Columns before recommending registration.");
     }
-    // Preserve several samples per nominal cell on larger grids. This trace
-    // is only used for timing estimation, never for reconstructing values.
-    const budget = Math.min(120000, Math.max(6000, rows * cols * 16));
-    const resampled=resampleUniform(time,values,(options&&options.maxSamples)||budget);
-    const row=estimatePeriod(resampled.edge,resampled.dt,resampled.duration/rows,0.55,1.55);
-    if (row.best_lag / cols < 2) {
+    if(rows<2||cols<2)throw new Error("Automatic step timing needs at least two rows and two columns. Use manual timing for a single row or column.");
+    const budget=Math.min(120000,Math.max(6000,rows*cols*24));
+    const sampled=resampleUniform(time,values,Math.min(120000,options.maxSamples||budget));
+    const {duration,dt}=sampled;
+    const expected=duration/(rows*dt), nominal=expected/cols;
+    if(nominal<2||Math.min(time.length,values.length)<2*rows*cols){
       throw new Error("Too few samples per point for automatic step registration. Check geometry or choose Continuous line for moving scans.");
     }
-    const point=estimatePeriod(resampled.edge,resampled.dt,row.period_s/cols,0.55,1.45);
-    const windowFraction=clamp(Number(options&&options.windowFraction)||0.65,0.1,1);
-    const halfWindow=windowFraction*point.period_s/2;
-    const minCenterOffset=halfWindow;
-    const maxCenterOffset=row.period_s-(cols-1)*point.period_s-halfWindow;
-    if(!(maxCenterOffset>minCenterOffset)){
-      throw new Error("Detected X period does not fit the requested number of columns inside one Y period.");
+    const {broad:edges,fine}=stepEdges(sampled);
+    const points=series=>cadence(series,nominal,0.55,1.015,Math.min(8,cols-1));
+    let sharp=fine.smooth(nominal/12);
+    let point=points(sharp);
+    // A very fast apparent X clock may be ringing during the return.
+    if(point.lag<0.7*nominal && fine!==edges){
+      sharp=edges.smooth(nominal/12);
+      point=points(sharp);
     }
-    const phase=estimateCenterPhase(resampled,row.period_s,point.period_s,rows,cols);
-    const centerOffset=(minCenterOffset+maxCenterOffset)/2;
-    let firstCenter=resampled.tMin+phase.phase_s;
-    let row0=firstCenter-centerOffset;
-    while(row0<resampled.tMin){row0+=row.period_s;firstCenter+=row.period_s;}
-    const xCoordinate=centerOffset/point.period_s;
-    const xOffset=Math.max(0,Math.floor(xCoordinate+1e-12));
-    const xPhase=((xCoordinate-xOffset)%1+1)%1;
-    const rowsApart=rows>1?Math.min(10,rows-1):1;
-    const pointsApart=cols>1?Math.min(5,cols-1):1;
-    const overall=Math.min(row.confidence,point.confidence,Math.max(0.25,phase.confidence));
+    const broad=edges.smooth(point.lag);
+    const repeats=Math.min(10,Math.floor(rows/2));
+    const minFactor=Math.max(0.55,point.lag/nominal*0.98);
+    const envelope=cadence(broad,expected,minFactor,1+0.5/rows,repeats);
+    const detail=cadence(sharp,expected,minFactor,1+0.5/rows,repeats);
+    // When individual steps lose phase across rows, follow the slower
+    // envelope of the return instead of an adjacent point-lag maximum.
+    const row=detail.score>0.38 && detail.score>0.7*envelope.score ? detail : envelope;
+    let Y=row.lag*dt,X=point.lag*dt;
+    if(point.score<0.08||row.score<0.05)throw new Error("No clear step cadence. Check the selected signal and grid, or set Step timing manually.");
+    // With no return interval the point and row estimates describe one clock.
+    if(Math.abs(Y-cols*X)<0.20*X){
+      Y=Math.min(Y,duration/rows+dt/rows);
+      X=Y/cols;
+    }
+    const fixed=options.windowMode==="fixed_duration";
+    const fraction=Number(options.windowFraction??0.65);
+    const width=fixed ? Number(options.windowDuration) : fraction*X;
+    if(!(width>0&&width<=X))throw new Error("Choose a positive acquisition width no longer than the estimated point period ("+X.toPrecision(6)+" s).");
+    if((cols-1)*X+width>Y+1e-10*X)throw new Error("Detected X period does not fit the requested number of columns inside one Y period.");
+    const phase=locateTrain(sampled,row===detail ? fine : edges,rows,cols,Y,X,width);
+    const centerOffset=(Y-(cols-1)*X)/2;
+    const row0=phase.origin-centerOffset;
+    const xCoordinate=centerOffset/X;
+    const xOffset=Math.floor(xCoordinate);
+    const rowsApart=Math.min(10,rows-1),pointsApart=Math.min(5,cols-1);
+    const overall=clamp(Math.min(row.score*1.5,point.score*2,0.25+phase.stability),0,1);
     return Object.freeze({
-      row_a_s:row0,
-      row_b_s:row0+rowsApart*row.period_s,
-      rows_apart:rowsApart,
-      row_offset:0,
-      y_phase_fraction:0,
-      point_a_s:firstCenter,
-      point_b_s:firstCenter+pointsApart*point.period_s,
-      points_apart:pointsApart,
-      x_period_offset:xOffset,
-      x_phase_fraction:xPhase,
-      row_period_s:row.period_s,
-      point_period_s:point.period_s,
-      confidence:overall,
-      confidence_label:confidenceLabel(overall),
-      diagnostics:Object.freeze({
-        row_correlation:row.score,
-        point_correlation:point.score,
-        center_stability:phase.confidence,
-      }),
+      row_a_s:row0,row_b_s:row0+rowsApart*Y,rows_apart:rowsApart,row_offset:0,y_phase_fraction:0,
+      point_a_s:phase.origin,point_b_s:phase.origin+pointsApart*X,points_apart:pointsApart,
+      x_period_offset:xOffset,x_phase_fraction:xCoordinate-xOffset,
+      row_period_s:Y,point_period_s:X,confidence:overall,confidence_label:confidenceLabel(overall),
+      diagnostics:Object.freeze({row_correlation:row.score,point_correlation:point.score,
+        center_stability:phase.stability,return_contrast:phase.contrast}),
     });
   }
 
-  api.registrationRecommendation=Object.freeze({
-    resampleUniform,estimatePeriod,estimateCenterPhase,recommend,confidenceLabel,
-  });
+  // Keep the single-period and phase helpers callable for existing clients.
+  function estimatePeriod(series,dt,expected,minFactor,maxFactor){
+    if(!(dt>0&&expected>0))throw new Error("Expected period must be positive.");
+    const fit=cadence(series,expected/dt,minFactor,maxFactor,1);
+    return Object.freeze({period_s:fit.lag*dt,best_lag:fit.lag,score:fit.score,confidence:clamp(fit.score,0,1)});
+  }
+
+  function estimateCenterPhase(sampled,Y,X,rows,cols){
+    const fit=locateTrain(sampled,stepEdges(sampled).broad,rows,cols,Y,X,0.65*X);
+    return Object.freeze({phase_s:(fit.origin-sampled.tMin)%Y,cost:1-fit.stability,confidence:clamp(fit.stability,0,1)});
+  }
+
+  api.registrationRecommendation=Object.freeze({resampleUniform,estimatePeriod,estimateCenterPhase,recommend,confidenceLabel});
 })(typeof window!=="undefined"?window:globalThis);

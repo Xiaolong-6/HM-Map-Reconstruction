@@ -128,12 +128,12 @@ W = window_duration
 For output row `r` and acquisition-order column `c`:
 
 ```text
-center(r,c) = t_row0 + r T_y + t_x0 + c T_x
+center(r,c) = t_row0 + r T_y + t_x0 + c T_x + delta(r,c)
 left(r,c)   = center(r,c) - W/2
 right(r,c)  = center(r,c) + W/2
 ```
 
-The implementation takes samples with
+The optional local timing correction `delta(r,c)` is zero in fixed mode. The implementation takes samples with
 
 ```text
 left <= t < right
@@ -150,12 +150,12 @@ When full-width windows fit within the row, the coverage inspector checks how ma
 All X windows must fit within one row period:
 
 ```text
-t_x0 - W/2 >= 0
+t_x0 + delta(r,0) - W/2 >= 0
 
-t_x0 + (C - 1) T_x + W/2 <= T_y
+t_x0 + (C - 1) T_x + delta(r,C-1) + W/2 <= T_y
 ```
 
-A configuration violating either condition is rejected.
+Corrected centers within a row must also be at least one window width apart. Touching windows share a single cut. Invalid settings are rejected.
 
 ### Scan orientation
 
@@ -179,56 +179,23 @@ The recommendation algorithm is a heuristic initializer.
 
 The timing estimator currently uses **Rows** and **Columns** as its timing prior. Scan pattern and first-row direction are orientation settings applied after timing reconstruction; they do not alter the period search.
 
-### Resampling
+### Period and origin estimation
 
-Finite trace samples are interpolated to a uniformly spaced representation with a budget of 16 samples per requested cell, bounded between 6,000 and 120,000 and limited by available readings for large inputs. The signal is centered and scaled with a MAD-based scale when possible.
+The estimator interpolates a copy of the prepared trace for timing scores only. Its default budget is 24 readings per requested cell, clamped to 6,000–120,000. It uses at most the available finite samples for traces of at least 256 readings. It rejects flat signals and very sparse grids.
 
-### Edge representation
+1. Compute absolute differences on the uniform time grid. Two clipping levels limit the influence of isolated jumps. The less clipped version retains narrow transitions, while stronger clipping exposes return motion across rows.
+2. Start from the trace duration divided by the pixel count. Check candidate point periods from 55% to 101.5% of that estimate against up to eight repeats. If a candidate implies an unusually short step, repeat the search with stronger clipping to suppress ringing.
+3. Estimate row cadence from up to ten repeats of both narrow transitions and the edge strength averaged over one point period. When individual steps lose phase across rows, prefer the row envelope. Refine both lag estimates below the uniform time increment. Treat a gap smaller than 0.2 point periods in magnitude as a common clock.
+4. Search the absolute first center with the complete scan inside the recording, allowing a sampling interval of end uncertainty. Compare edge activity in the inter-row gap with that during the scan. Use both quiet pauses and active returns as evidence when the contrast is sufficient. Favor low activity near dwell centers relative to the surrounding point intervals. For wide acquisition windows the alignment score uses the central 70% of a period. The saved acquisition width remains unchanged.
+5. Express the fit with the standard anchors and phases. The confidence label combines the two correlations and the stability of the candidate centers. It is a heuristic, not a probability of correct physical alignment.
 
-An edge-strength signal is computed from the absolute first difference of the normalized trace. Extreme edge values are clipped at the 98th percentile and lightly smoothed.
+### Optional local timing correction
 
-### Y-period estimation
+**Refine windows** starts from the fixed lattice. In acquisition order it scores 17 candidate shifts from −0.40 to +0.40 point periods in steps of 0.05. Each row uses dynamic programming to minimize clipped log edge activity inside the windows, favor transitions near the flanks and penalize large shifts and sudden changes. Neighboring shifts in one row may differ by at most 0.15 point periods. Candidates that overlap, leave a row or cross a gap longer than 0.30 point periods are excluded. Both the fixed and shifted windows need at least three readings for a move.
 
-The prior is
+Tracking requires at least five columns, six readings per requested cell on average and a window width of at most 95% of the point period. Regions without a supported step pattern and rows without a sufficient reduction in edge activity keep their fixed timing. A failed fit leaves the active timing unchanged. An empty fixed window stays empty. Both fixed and refined maps use the original timestamps and prepared values. No image feature or spatial smoothing enters the fit.
 
-```text
-T_y,expected = duration / rows
-```
-
-Normalized autocorrelation is searched over approximately
-
-```text
-0.55 T_y,expected ... 1.55 T_y,expected
-```
-
-followed by local lag refinement.
-
-### X-period estimation
-
-The prior is
-
-```text
-T_x,expected = T_y / columns
-```
-
-Autocorrelation is searched over approximately
-
-```text
-0.55 T_x,expected ... 1.45 T_x,expected
-```
-
-followed by refinement.
-
-### Sampling phase
-
-Candidate phases are scored over one Y period. The score favors:
-
-- low edge strength at predicted pixel centers;
-- higher edge strength around the center at fractions of the X period.
-
-This reduces the ambiguity between a stable plateau center and an adjacent stable periodic location.
-
-The final phase is converted to the existing YA/YB/XA/XB, X offset and X phase representation. A confidence label is derived from correlation/prominence and center-phase stability.
+The signal drives selection, so improved within-window stability alone cannot establish unbiased measurements or absolute position. Inspect sample membership, compare with fixed timing and use stage records when available.
 
 ### Recommendation boundary
 
@@ -252,7 +219,7 @@ For these cases, manually register anchors or introduce a reconstruction strateg
 
 ## Applicability boundary of Phase Window
 
-The current method models one periodic 2-D raster lattice. It does not model time-dependent period drift.
+The model requires one periodic raster lattice. Local shifts can track modest departures from that lattice. They cannot recover a missing row or correct a whole-point slip.
 
 ### Appropriate
 

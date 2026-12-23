@@ -92,9 +92,9 @@ Changes to the timing fields reuse the current offsets. Select Fixed then Adapti
 
 ### Step timing and navigation
 
-Start in **Basic**. Enter rows, columns, pattern and the first row direction. Choose **Recommend registration** for an initial fit, then verify the markers against the prepared trace. The line period includes return travel. The point period includes travel and dwell. First row start is an absolute recording time. First center is the delay from each row start to its first sampling center.
+Start in **Basic**. Enter rows, columns, pattern and the first row direction. Choose **Recommend registration** for an initial fit, then verify the markers against the prepared trace. The line period includes return travel. The point period includes travel and dwell. First row start is an absolute recording time. **Center delay** measures time from each row start to the first fixed sampling center. The recommendation reports the absolute time of the first center in the recording.
 
-Basic and Advanced edit the same timing. Changing line period keeps the first row start fixed. Changing point period keeps XA and the X phase and offset fixed, so the first center delay scales with the period. Editing First center adjusts X offset and X phase. Switch to **Advanced** to set the individual anchors, separations, phases and offsets. Switching views does not round or replace the stored parameters.
+Basic and Advanced edit the same timing. Changing line period keeps the first row start fixed. Changing point period keeps XA and the X phase and offset fixed, so the first center delay scales with the period. Editing Center delay adjusts X offset and X phase. Switch to **Advanced** to set the individual anchors, separations, phases and offsets. Switching views does not round or replace the stored parameters.
 
 Open **Compare sampling windows** to compare widths as percentages of the point period. Coverage and Single use all pixels as their denominator. Mean n includes empty pixels. Select a percentage to apply it and switch to fractional timing. A wider window can include transitions. Widths that cross row boundaries cannot be applied.
 
@@ -119,7 +119,11 @@ After geometry is entered, **Recommend registration** estimates an initial regis
 
 Rows and Columns constrain the timing estimator. Scan pattern and first-row direction determine map orientation after timing reconstruction.
 
-The result displays an estimated Y period, X period and a confidence label. Treat it as an initializer. Visually inspect the trace and map, then refine if necessary.
+Check the first, middle and last rows. A complete grid can still include the return between rows. Verify that sampling windows sit on stable plateaus. Low confidence means the trace provides limited support for the timing.
+
+If the overall grid is right and individual windows drift, choose **Refine windows**. The fit can move a center by up to 40% of one point period. The current width stays fixed. Choose **Step timing CSV** to check each acquisition index, displayed column, offset, actual interval and count. **Reset shifts** removes local shifts. **Undo** restores the preceding timing. Recommending again or manually editing the grid, anchors, phases or window fields clears local shifts. A global shift in the pixel inspector preserves them.
+
+Save a locally refined map as a v5 `.hmmap` for this build. A v5 project includes the original CSV and exact corrections. For older readers, save a separate fixed copy after **Reset shifts**. Opening that copy reproduces the fixed result only.
 
 ### Manual step registration
 

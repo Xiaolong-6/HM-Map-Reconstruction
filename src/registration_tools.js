@@ -100,7 +100,7 @@
       <div id="step-basic-fields" class="two-column">
         <label class="field"><span>First row start / s</span><input id="basic-start" type="number" step="any"></label>
         <label class="field"><span>Line period / s</span><input id="basic-line-period" type="number" step="any" min="0"></label>
-        <label class="field"><span>First center / s</span><input id="basic-center" type="number" step="any" min="0"></label>
+        <label class="field"><span>Center delay / s</span><input id="basic-center" type="number" step="any" min="0"></label>
         <label class="field"><span>Point period / s</span><input id="basic-point-period" type="number" step="any" min="0"></label>
       </div>`);
     step.insertAdjacentHTML("beforeend",`
@@ -207,7 +207,7 @@
       table.innerHTML='<table><thead><tr><th>Width</th><th>Coverage</th><th>Single</th><th>Mean n</th></tr></thead><tbody>'+
         candidates.map(a=>{
           const label=pct(a.fraction);
-          if (a.invalid) return '<tr><td>'+label+'</td><td colspan="3">Outside row</td></tr>';
+          if (a.invalid) return '<tr><td>'+label+'</td><td colspan="3">Does not fit</td></tr>';
           const title=a.active ? "Current width" : "Apply "+label+" of each point period";
           return '<tr><td><button type="button" class="text-button" data-fraction="'+a.fraction+'" title="'+title+'" '+
             (a.active?'disabled':'')+'>'+label+'</button></td><td>'+pct(1-a.empty/a.total)+'</td><td>'+
@@ -228,10 +228,10 @@
       const fields=tracked.map(id=>id==="line-lock" ? byId(id).checked : byId(id).value);
       // Editing a later line first leaves holes in the offsets array.
       // Compare every index so a subsequent edit of an earlier line is undoable.
-      return {fields,offsets:Array.from(lines.snapshotOffsets())};
+      return {fields,offsets:Array.from(lines.snapshotOffsets()),stepOffsets:state.stepOffsets};
     }
     function changed(a,b) {
-      return a.fields.some((v,i)=>v!==b.fields[i]) || a.offsets.length!==b.offsets.length ||
+      return a.stepOffsets!==b.stepOffsets || a.fields.some((v,i)=>v!==b.fields[i]) || a.offsets.length!==b.offsets.length ||
         a.offsets.some((v,i)=>!Object.is(b.offsets[i],v));
     }
     function record(key) {
@@ -258,6 +258,7 @@
       closeInspection();
       tracked.forEach((id,i)=>setControl(id,entry.fields[i]));
       lines.restoreOffsets(entry.offsets);
+      state.stepOffsets=entry.stepOffsets;
       group=null;
       last=entry;
       undo.disabled=!history.length;
@@ -269,6 +270,7 @@
       input.addEventListener("input",()=>{
         const edits=editBasic(anchors(),key,number(id));
         if (!edits) return;
+        state.stepOffsets=null;
         for (const [target,value] of Object.entries(edits)) setControl(target,value);
         linkFields(id);
         applyEdit();

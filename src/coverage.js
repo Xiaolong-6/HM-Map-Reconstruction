@@ -115,5 +115,5 @@
     return {values:out,estimated};
   }
 
-  api.coverage=Object.freeze({analyze,preview});
+  api.coverage=Object.freeze({acquiredColumn,analyze,preview});
 })(typeof window!=="undefined"?window:globalThis);

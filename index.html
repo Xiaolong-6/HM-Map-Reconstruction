@@ -130,7 +130,7 @@
           <label class="field"><span>Map axes</span><select id="line-axis"><option value="px">Pixels</option><option value="mm">mm</option><option value="µm">µm</option></select></label>
         </div>
         <button id="recommend-registration-button" class="secondary-button compact-button recommend-button" type="button" title="Uses the prepared trace and current geometry to estimate Y/X periods and a stable sampling phase." aria-label="Recommend registration. Uses the prepared trace and current geometry to estimate Y/X periods and a stable sampling phase." disabled>Recommend registration</button>
-        <div id="registration-recommendation" class="recommendation-note" hidden></div>
+        <div id="registration-recommendation" role="status" class="recommendation-note" hidden></div>
 
         <div class="section-rule"></div>
         <div id="line-registration" hidden>
@@ -188,6 +188,11 @@
           <div class="two-column"><label class="field"><span>Window</span><select id="window-mode"><option value="fraction">Fraction</option><option value="fixed_duration">Fixed duration</option></select></label><label class="field"><span>Aggregation</span><select id="phase-aggregation"><option value="median">Median</option><option value="mean">Mean</option></select></label></div>
           <div class="two-column"><label class="field"><span>Fraction</span><input id="window-fraction" type="number" value="0.65" min="0" max="1" step="0.001"></label><label class="field"><span>Duration / s</span><input id="window-duration" type="number" value="0.1" min="0" step="any"></label></div>
         </div>
+        <div class="panel-inline-heading" id="step-local">
+          <button type="button" class="secondary-button compact-button" id="step-refine" title="Adjust window centers within each row by up to 40% of a point period. Check individual windows before using the result." disabled>Refine windows</button>
+          <button type="button" class="text-button" id="step-export" title="Download window bounds, shifts and measured sample counts in acquisition order." disabled>Step timing CSV</button>
+        </div>
+        <p id="step-local-note" class="line-note" role="status" hidden></p>
         </div>
         <div class="inline-actions">
           <button id="save-project-button" class="secondary-button compact-button" disabled>Save .hmmap</button>
@@ -354,7 +359,7 @@
   </main>
 
   <script src="src/shared.js"></script><script src="src/display_units.js"></script><script src="src/csv.js"></script><script src="src/importing.js"></script><script src="src/preparation.js"></script>
-  <script src="src/reconstruction.js"></script><script src="src/continuous.js"></script><script src="src/coverage.js"></script><script src="src/processing.js"></script><script src="src/project.js"></script><script src="src/plotting.js"></script><script src="src/interactive_plot.js"></script><script src="src/registration.js"></script><script src="src/line_registration.js"></script><script src="src/line_controls.js"></script><script src="src/exporting.js"></script><script src="src/inspection.js"></script>
+  <script src="src/reconstruction.js"></script><script src="src/continuous.js"></script><script src="src/coverage.js"></script><script src="src/processing.js"></script><script src="src/project.js"></script><script src="src/plotting.js"></script><script src="src/interactive_plot.js"></script><script src="src/registration.js"></script><script src="src/step_tracking.js"></script><script src="src/line_registration.js"></script><script src="src/line_controls.js"></script><script src="src/exporting.js"></script><script src="src/inspection.js"></script>
   <script src="src/registration_tools.js"></script><script src="src/analysis_tools.js"></script><script src="src/figure_export.js"></script>
   <script src="src/shell.js"></script><script src="src/window_preview.js"></script><script src="src/pixel_workbench.js"></script>
   <script src="src/app.js"></script>
