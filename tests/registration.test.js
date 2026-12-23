@@ -59,3 +59,10 @@ test("invalid geometry is rejected before recommendation",()=>{
   const source=syntheticTrace();
   assert.throws(()=>r.recommend(source.time,source.values,{rows:0,cols:30}),/Rows and Columns/);
 });
+
+test("80 by 80 step scans keep enough samples for a point-period search", () => {
+  const {time,values}=syntheticTrace({rows:80,cols:80,rowPeriod:9,pointPeriod:0.1,dt:0.01});
+  const rec=r.recommend(time,values,{rows:80,cols:80});
+  assert.ok(Math.abs(rec.row_period_s-9)<0.05,rec.row_period_s);
+  assert.ok(Math.abs(rec.point_period_s-0.1)<0.005,rec.point_period_s);
+});

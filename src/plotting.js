@@ -128,6 +128,85 @@
     return output;
   }
 
+  // Windows are chronological. Start one row before the left edge so that
+  // zooming into a return interval still shows the corresponding flyback.
+  function drawLineWindows(context, viewport, windows) {
+    let low = 0, high = windows.length;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (windows[mid].start < viewport.xMin) low = mid + 1;
+      else high = mid;
+    }
+    const active = "rgba(16,185,129,.12)";
+    const flyback = "rgba(100,116,139,.20)";
+    const warning = "rgba(234,88,12,.20)";
+    function band(start, end, color) {
+      const left = xToPixel(Math.max(viewport.xMin, start), viewport);
+      const right = xToPixel(Math.min(viewport.xMax, end), viewport);
+      if (!(right > left)) return;
+      context.fillStyle = color;
+      context.fillRect(left, viewport.top, right - left, viewport.plotHeight);
+    }
+    // At very high density, group subpixel rows per screen column. A warning
+    // takes priority so it is still visible until the user zooms in.
+    let column = -1, flagged = false;
+    function flushColumn() {
+      if (column < 0) return;
+      context.fillStyle = flagged ? warning : active;
+      context.fillRect(column, viewport.top, 1, viewport.plotHeight);
+    }
+    const secondsPerPixel = (viewport.xMax - viewport.xMin) / viewport.plotWidth;
+    for (let i = Math.max(0, low - 1); i < windows.length; i += 1) {
+      const row = windows[i];
+      if (row.start >= viewport.xMax) break;
+      if (!(row.end > row.start)) continue;
+      const next = row.next > row.end ? row.next : row.end;
+      if (next <= viewport.xMin) continue;
+      if (next - row.start < secondsPerPixel) {
+        const x = Math.floor(xToPixel(Math.max(viewport.xMin, row.start), viewport));
+        if (x !== column) {
+          flushColumn();
+          column = x;
+          flagged = false;
+        }
+        flagged = flagged || row.warning;
+        continue;
+      }
+      band(row.start, row.end, row.warning ? warning : active);
+      band(row.end, next, flyback);
+    }
+    flushColumn();
+  }
+
+  // Start, end and next-row anchors can occupy a few pixels in a full-trace
+  // view. Lay their draggable labels out in the margin in acquisition order.
+  const markerFont = "700 11px Inter, Arial, sans-serif";
+  function lineMarkerLabels(context, viewport, markers) {
+    const labels = [];
+    context.save();
+    context.font = markerFont;
+    for (const marker of markers) {
+      const value = Number(marker.value);
+      if (!Number.isFinite(value) || value < viewport.xMin || value > viewport.xMax) continue;
+      const label = String(marker.label || marker.id || "");
+      labels.push({marker, label, x:xToPixel(value, viewport), width:context.measureText(label).width+8});
+    }
+    context.restore();
+    labels.sort((a,b) => a.x - b.x);
+    let left = viewport.left;
+    for (const box of labels) {
+      box.left = Math.max(left, box.x - box.width / 2);
+      left = box.left + box.width + 3;
+    }
+    let right = viewport.right;
+    for (let i = labels.length - 1; i >= 0; i -= 1) {
+      const box = labels[i];
+      box.left = Math.min(box.left, right - box.width);
+      right = box.left - 3;
+    }
+    return labels;
+  }
+
   function drawTraces(canvas, timeS, series, options) {
     const context = clearCanvas(canvas);
     const width = canvas.clientWidth, height = canvas.clientHeight;
@@ -140,6 +219,9 @@
     const xPixel = value => xToPixel(value, viewport);
     const yPixel = value => yToPixel(value, viewport);
 
+    if (options && options.lineWindows && options.lineWindows.length) {
+      drawLineWindows(context, viewport, options.lineWindows);
+    }
     if (options && options.regions) {
       for (const region of options.regions) {
         const start = Math.max(xMin, Math.min(xMax, Number(region.start_s)));
@@ -154,7 +236,7 @@
     context.strokeStyle = "#e3e8f2";
     context.lineWidth = 1;
     context.fillStyle = "#68738a";
-    context.font = "12px ui-sans-serif, system-ui, sans-serif";
+    context.font = "12px Inter, Arial, sans-serif";
     context.textAlign = "right";
     context.textBaseline = "middle";
     for (let tick = 0; tick <= 5; tick += 1) {
@@ -192,8 +274,9 @@
 
     if (options && options.markers) {
       context.save();
-      context.font = "700 11px ui-sans-serif, system-ui, sans-serif";
+      context.font = markerFont;
       context.textBaseline = "top";
+      const lineMode = Boolean(options.lineWindows);
       for (const marker of options.markers) {
         const value = Number(marker.value);
         if (!Number.isFinite(value) || value < xMin || value > xMax) continue;
@@ -206,6 +289,7 @@
         context.lineTo(x, viewport.bottom);
         context.stroke();
         context.setLineDash([]);
+        if (lineMode) continue;
         const label = String(marker.label || marker.id || "");
         const width = context.measureText(label).width + 8;
         const left = Math.max(viewport.left, Math.min(viewport.right - width, x - width / 2));
@@ -214,6 +298,21 @@
         context.fillStyle = "#fff";
         context.textAlign = "center";
         context.fillText(label, left + width / 2, viewport.top + 6);
+      }
+      if (lineMode) {
+        for (const box of lineMarkerLabels(context, viewport, options.markers)) {
+          const center = box.left + box.width / 2;
+          context.fillStyle = context.strokeStyle = box.marker.color || "#dc2626";
+          context.lineWidth = 1;
+          context.beginPath();
+          context.moveTo(center, viewport.top - 5);
+          context.lineTo(box.x, viewport.top);
+          context.stroke();
+          context.fillRect(box.left, viewport.top - 23, box.width, 18);
+          context.fillStyle = "#fff";
+          context.textAlign = "center";
+          context.fillText(box.label, center, viewport.top - 20);
+        }
       }
       context.restore();
     }
@@ -251,18 +350,19 @@
   }
 
   function heatmapBounds(values, options) {
-    const finite = Array.from(values || []).filter(Number.isFinite);
-    if (!finite.length) return null;
+    // A dense map can exceed the engine's argument limit for Math.min(...values).
+    let minimum = Infinity, maximum = -Infinity;
+    for (const value of values || []) {
+      if (!Number.isFinite(value)) continue;
+      minimum = Math.min(minimum, value);
+      maximum = Math.max(maximum, value);
+    }
+    if (minimum === Infinity) return null;
     const requested = options && options.levels;
-    let minimum, maximum;
     if (requested && Number.isFinite(requested.minimum) && Number.isFinite(requested.maximum) && requested.minimum < requested.maximum) {
       minimum = requested.minimum;
       maximum = requested.maximum;
-    } else {
-      minimum = Math.min(...finite);
-      maximum = Math.max(...finite);
-      if (maximum === minimum) { minimum -= 0.5; maximum += 0.5; }
-    }
+    } else if (maximum === minimum) { minimum -= 0.5; maximum += 0.5; }
     return Object.freeze({ minimum, maximum });
   }
 
@@ -272,7 +372,13 @@
     return displayRow * cols + col;
   }
 
-  function heatmapViewport(width,height,rows,cols,view) {
+  function physicalExtent(mm, unit) {
+    const scale = unit === "mm" ? 1 : unit === "µm" ? 1000 : 0;
+    const extent = mm * scale;
+    return Number.isFinite(extent) && extent > 0 ? extent : null;
+  }
+
+  function heatmapViewport(width,height,rows,cols,view,options) {
     if(!(rows>0)||!(cols>0))return null;
     const requested=view||{};
     let xMin=Number.isFinite(requested.xMin)?requested.xMin:0;
@@ -283,10 +389,15 @@
     xMin=Math.max(0,Math.min(cols,xMin));xMax=Math.max(0,Math.min(cols,xMax));
     yMin=Math.max(0,Math.min(rows,yMin));yMax=Math.max(0,Math.min(rows,yMax));
     if(!(xMin<xMax)||!(yMin<yMax))return null;
-    const margin={left:48,right:82,top:30,bottom:44};
+    const xExtent=physicalExtent(options&&options.widthMm,options&&options.axisUnit);
+    const yExtent=physicalExtent(options&&options.heightMm,options&&options.axisUnit);
+    const margin={left:yExtent?70:48,right:82,top:30,bottom:44};
     const availableWidth=Math.max(1,width-margin.left-margin.right);
     const availableHeight=Math.max(1,height-margin.top-margin.bottom);
-    const aspect=(xMax-xMin)/(yMax-yMin);
+    // Keep view/pan coordinates in bin units; only physical displays with
+    // both axes calibrated have enough information to scale pixel aspect.
+    const pitchRatio=xExtent&&yExtent?(xExtent/cols)/(yExtent/rows):1;
+    const aspect=(xMax-xMin)/(yMax-yMin)*pitchRatio;
     let plotWidth=availableWidth,plotHeight=plotWidth/aspect;
     if(plotHeight>availableHeight){
       plotHeight=availableHeight;
@@ -295,7 +406,7 @@
     const left=margin.left+(availableWidth-plotWidth)/2;
     const top=margin.top+(availableHeight-plotHeight)/2;
     return Object.freeze({
-      xMin,xMax,yMin,yMax,
+      xMin,xMax,yMin,yMax,xExtent,yExtent,
       fullXMin:0,fullXMax:cols,fullYMin:0,fullYMax:rows,
       left,right:left+plotWidth,top,bottom:top+plotHeight,
       plotWidth,plotHeight,width,height,rows,cols,
@@ -326,6 +437,24 @@
     for(let index=first;index<=last;index+=step)indices.push(index);
     if(indices[indices.length-1]!==last)indices.push(last);
     return indices.map(index=>Object.freeze({index,coordinate:index+0.5,label:index+1}));
+  }
+
+  // Physical spans are measured edge to edge. The center of bin i (zero
+  // based) is at (i + 0.5) * extent / total. Labels follow the visible crop.
+  function mapAxisTicks(min, max, total, extent, reversed, pixels, spacing) {
+    if (!extent) {
+      const ticks = mapIndexTicks(min, max, total, 5);
+      return reversed ? ticks.map(t => ({coordinate:t.coordinate, label:total-t.index})) : ticks;
+    }
+    const intervals = pixels >= 4 * spacing ? 4 : pixels >= 2 * spacing ? 2 : 1;
+    const span = (max - min) / total * extent;
+    return Array.from({length:intervals + 1}, (_, i) => {
+      const coordinate = min + (max - min) * (i / intervals);
+      const value = (reversed ? total - coordinate : coordinate) / total * extent;
+      const precision = Math.max(5, Math.ceil(Math.log10(total / (max - min))) + 3);
+      const label = precision > 5 ? String(Number(value.toPrecision(precision))) : formatTick(value, span);
+      return {coordinate, label};
+    });
   }
 
   function bilinearValue(values, rows, cols, rowCoordinate, colCoordinate) {
@@ -374,7 +503,7 @@
     if(!rows||!cols||!values||values.length!==rows*cols)return null;
     const limits=heatmapBounds(values,options);
     if(!limits)return null;
-    const viewport=heatmapViewport(canvas.clientWidth,canvas.clientHeight,rows,cols,options&&options.view);
+    const viewport=heatmapViewport(canvas.clientWidth,canvas.clientHeight,rows,cols,options&&options.view,options);
     if(!viewport)return null;
     const minimum=limits.minimum,maximum=limits.maximum;
     const stops=(options&&options.counts)
@@ -435,30 +564,33 @@
     context.lineWidth=1;
     context.strokeRect(viewport.left+.5,viewport.top+.5,viewport.plotWidth-1,viewport.plotHeight-1);
     context.fillStyle="#68738a";
-    context.font="11px ui-sans-serif, system-ui, sans-serif";
+    context.font="11px Inter, Arial, sans-serif";
     context.textBaseline="top";
     context.textAlign="center";
-    for(const tick of mapIndexTicks(viewport.xMin,viewport.xMax,cols,5)){
+    const xTicks=mapAxisTicks(viewport.xMin,viewport.xMax,cols,viewport.xExtent,false,viewport.plotWidth,56);
+    for(const tick of xTicks){
       const x=viewport.left+(tick.coordinate-viewport.xMin)/(viewport.xMax-viewport.xMin)*viewport.plotWidth;
       context.beginPath();context.moveTo(x,viewport.bottom);context.lineTo(x,viewport.bottom+4);context.stroke();
       context.fillText(String(tick.label),x,viewport.bottom+7);
     }
     context.textBaseline="middle";
     context.textAlign="right";
-    for(const tick of mapIndexTicks(viewport.yMin,viewport.yMax,rows,5)){
+    const yTicks=mapAxisTicks(viewport.yMin,viewport.yMax,rows,viewport.yExtent,flipY,viewport.plotHeight,24);
+    for(const tick of yTicks){
       const y=viewport.top+(tick.coordinate-viewport.yMin)/(viewport.yMax-viewport.yMin)*viewport.plotHeight;
-      const label=flipY?rows-tick.index:tick.label;
       context.beginPath();context.moveTo(viewport.left-4,y);context.lineTo(viewport.left,y);context.stroke();
-      context.fillText(String(label),viewport.left-7,y);
+      context.fillText(String(tick.label),viewport.left-7,y);
     }
     context.fillStyle="#344054";
     context.textAlign="center";
     context.textBaseline="bottom";
-    context.fillText((options&&options.xLabel)||"Column",viewport.left+viewport.plotWidth/2,canvas.clientHeight-4);
+    const xLabel=viewport.xExtent?"X / "+options.axisUnit:(options&&options.xLabel)||"Column";
+    const yLabel=viewport.yExtent?"Y / "+options.axisUnit:(options&&options.yLabel)||"Row";
+    context.fillText(xLabel,viewport.left+viewport.plotWidth/2,canvas.clientHeight-4);
     context.save();
     context.translate(12,viewport.top+viewport.plotHeight/2);
     context.rotate(-Math.PI/2);
-    context.fillText((options&&options.yLabel)||"Row",0,0);
+    context.fillText(yLabel,0,0);
     context.restore();
 
     if(!options||options.colorbar!==false){
@@ -476,7 +608,7 @@
       context.strokeStyle="#94a3b8";
       context.strokeRect(barX+.5,barY+.5,barW-1,barH-1);
       context.fillStyle="#4b5870";
-      context.font="10px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace";
+      context.font="10px ui-monospace,SFMono-Regular,Menlo,Consolas,DejaVu Sans Mono,monospace";
       context.textAlign="left";
       context.textBaseline="top";
       context.fillText(formatTick(maximum*scale,(maximum-minimum)*scale),barX+16,barY);
@@ -516,7 +648,7 @@
       return [0,1,2].map(channel=>Math.round(stops[left][channel]*(1-f)+stops[right][channel]*f));
     }
 
-    context.font="11px ui-sans-serif, system-ui, sans-serif";
+    context.font="11px Inter, Arial, sans-serif";
     context.lineWidth=1;
     context.textBaseline="middle";
 
@@ -557,7 +689,7 @@
     context.strokeRect(margin.left+.5,margin.top+.5,pw-1,ph-1);
 
     context.fillStyle="#344054";
-    context.font="11px ui-sans-serif, system-ui, sans-serif";
+    context.font="11px Inter, Arial, sans-serif";
     context.textAlign="center";
     context.textBaseline="bottom";
     context.fillText(unit?"Value / "+unit:"Value",margin.left+pw/2,height-4);
@@ -568,7 +700,7 @@
     context.restore();
 
     context.fillStyle="#4b5870";
-    context.font="10px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace";
+    context.font="10px ui-monospace,SFMono-Regular,Menlo,Consolas,DejaVu Sans Mono,monospace";
     context.textAlign="right";
     context.textBaseline="top";
     const suffix=unit?" "+unit:"";
@@ -582,7 +714,7 @@
   }
 
   api.plotting = Object.freeze({
-    clearCanvas, drawTrace, drawTraces,
+    clearCanvas, drawTrace, drawTraces, lineMarkerLabels,
     traceDataBounds, traceViewport, traceEnvelopeIndices, xToPixel, yToPixel, pixelToX, pixelToY, formatTick,
     paletteStops, heatmapBounds, heatmapDisplayIndex, heatmapViewport, mapIndexTicks, mapPixelToData, bilinearValue, smoothHeatmapRaster, drawHeatmap, drawHistogram
   });

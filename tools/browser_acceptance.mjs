@@ -673,6 +673,50 @@ if (
 await click("analysis-view-smooth");
 await screenshot("04-map-analysis");
 
+// The same 50 ms fixture supplies 20 samples per 1 s bin, even on a shifted line.
+await evaluate("document.querySelector('.stage-button[data-stage=\"3\"]').click()");
+await setValue("reconstruction-method", "continuous_line", "change");
+for (const [id, value] of [
+  ["map-rows", 6], ["map-cols", 4], ["line-start", 0.25], ["line-period", 10],
+  ["line-active", 4], ["line-width", 2], ["line-height", 3],
+]) await setValue(id, value);
+await setValue("line-axis", "mm", "change");
+await setValue("line-drift", "manual", "change");
+await setValue("line-index", 3);
+await setValue("line-offset", 125);
+const lineReady = `window.MapReconstructionWeb.appState.reconstruction?.method==="continuous_line" &&
+  window.MapReconstructionWeb.appState.reconstructionParams?.offsets_s?.[2]===0.125`;
+await waitFor(lineReady, "manual line correction");
+await layoutContract(3);
+const lineState = `(() => {
+  const {reconstruction: m, reconstructionParams: params} = window.MapReconstructionWeb.appState;
+  return {method: document.getElementById("reconstruction-method").value, params, timing: m.timing,
+    counts: Array.from(m.sample_counts), values: Array.from(m.values)};
+})()`;
+const lineBefore = await evaluate(lineState);
+if (
+  lineBefore.params.axis_unit !== "mm" || lineBefore.params.width_mm !== 2 ||
+  lineBefore.params.height_mm !== 3 || lineBefore.params.drift_mode !== "manual" ||
+  lineBefore.timing.row_starts_s[2] !== 20.375 || lineBefore.timing.row_ends_s[2] !== 24.375 ||
+  lineBefore.timing.bin_s !== 1 || lineBefore.counts.length !== 24 ||
+  !lineBefore.counts.every(n => n === 20) || !lineBefore.values.every(Number.isFinite)
+) throw new Error("Continuous line timing or counts failed: " + JSON.stringify(lineBefore));
+
+// Remove only the previous synthetic download so the picker finds the new v4 file.
+await evaluate('document.getElementById("project-file").value=""');
+await rm(downloadedProject);
+await click("save-project-button");
+const lineProject = await waitForDownloadedProject();
+await setValue("reconstruction-method", "dual_offset_phase_window", "change");
+await waitFor('window.MapReconstructionWeb.appState.reconstruction?.method==="dual_offset_phase_window"',
+  "return to Phase Window");
+await command("DOM.setFileInputFiles", { nodeId: projectInput.nodeId, files: [lineProject] });
+await waitFor(lineReady + ' && /SHA-256 verified/i.test(document.getElementById("import-status").textContent)',
+  "continuous project reopen");
+if (JSON.stringify(await evaluate(lineState)) !== JSON.stringify(lineBefore)) {
+  throw new Error("Continuous project reopen changed registration, timing, counts or map values.");
+}
+
 socket.close();
 console.log(JSON.stringify({
   sampleCount: 2401,
@@ -681,5 +725,6 @@ console.log(JSON.stringify({
   markerBefore,
   markerAfter,
   projectRoundTripMaxDelta: maxRoundTripDelta,
+  continuousProjectRoundTrip: true,
   screenshots: ["01-import-data","02-signal-preparation","03-reconstruction","04-map-analysis"],
 }, null, 2));

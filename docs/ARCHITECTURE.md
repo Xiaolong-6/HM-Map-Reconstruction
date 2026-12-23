@@ -30,7 +30,11 @@ Output: prepared signal, baseline and normalized preparation configuration.
 - `src/reconstruction.js` — reconstruction strategy implementations and timing semantics
 - `src/registration.js` — geometry-driven registration recommendation
 
-Current user-facing strategy: `dual_offset_phase_window`.
+- `src/continuous.js` — validation, time bins, coverage and resolution comparisons
+- `src/line_registration.js` — line cadence, return matching and drift estimation
+- `src/line_controls.js` — line-specific controls, overlays and diagnostics
+
+Current strategies are `dual_offset_phase_window` and `continuous_line`. Both consume the original time array and prepared values. Only the timing estimators resample a trace.
 
 Legacy Dual Offset remains only as a compatibility implementation for old projects and parity tests.
 
@@ -72,7 +76,7 @@ The new strategy should:
    - method-specific timing/diagnostics;
 5. define scan orientation explicitly;
 6. provide deterministic tests and scientific validation;
-7. define project persistence without changing the meaning of existing v1/v2/v3 fields;
+7. define project persistence without changing the meaning of existing v1–v4 fields;
 8. expose UI controls only when that strategy is selected.
 
 Do not force fundamentally different data into Phase Window by adding increasingly opaque exceptions. The strategy boundary should remain scientifically explicit.

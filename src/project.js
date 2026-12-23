@@ -5,7 +5,8 @@
   const textEncoder=new TextEncoder();
   const PROJECT_JSON_PATH="project.json";
   const RAW_CSV_PATH="source/raw_timeseries.csv";
-  const SCHEMAS=new Set(["map-reconstruction-project-v1","map-reconstruction-project-v2","map-reconstruction-project-v3"]);
+  const LINE_SCHEMA="map-reconstruction-project-v4";
+  const SCHEMAS=new Set(["map-reconstruction-project-v1","map-reconstruction-project-v2","map-reconstruction-project-v3",LINE_SCHEMA]);
 
   function u16(view,o){return view.getUint16(o,true);}
   function u32(view,o){return view.getUint32(o,true);}
@@ -125,7 +126,7 @@
   }
 
   function preparationFromProject(root,signal){
-    if(root.schema!=="map-reconstruction-project-v3")return api.preparation.normalizeConfig({});
+    if(root.schema!=="map-reconstruction-project-v3"&&root.schema!==LINE_SCHEMA)return api.preparation.normalizeConfig({});
     const payload=root.preparation;
     if(!payload||typeof payload!=="object")throw new Error("Invalid project preparation.");
     if((payload.signal||signal)!==signal)throw new Error("Project preparation signal must match source.signal.");
@@ -151,6 +152,30 @@
     });
   }
 
+  // Saved lines contain the resolved offsets, even for an automatic fit. Opening
+  // a project must replay that fit, never run a newer recommendation algorithm.
+  function continuousFromProject(geometry,registration){
+    const {rows,columns,scan_pattern,first_row_ltr,aggregation,width_mm,height_mm,axis_unit}=geometry;
+    const {start_s,period_s,active_s,drift_mode,offsets_s}=registration;
+    if(!Number.isInteger(rows)||!Number.isInteger(columns)||typeof first_row_ltr!=="boolean"||
+       scan_pattern!=="same_direction"||!["median","mean"].includes(aggregation)||
+       ![width_mm,height_mm].every(v=>v===null||(Number.isFinite(v)&&v>0))||
+       !["mm","µm","px"].includes(axis_unit)){
+      throw new Error("Invalid continuous line project geometry.");
+    }
+    if(![start_s,period_s,active_s].every(Number.isFinite)||!["fixed","adaptive","manual"].includes(drift_mode)){
+      throw new Error("Invalid continuous line registration.");
+    }
+    if(!Array.isArray(offsets_s)||offsets_s.length!==rows||!offsets_s.every(Number.isFinite)||
+       (drift_mode==="fixed"&&offsets_s.some(v=>v!==0))){
+      throw new Error("Invalid continuous line offsets.");
+    }
+    return api.continuous.normalizeParams({
+      rows,cols:columns,scan_pattern,first_row_ltr,aggregation,width_mm,height_mm,axis_unit,
+      start_s,period_s,active_s,drift_mode,offsets_s
+    });
+  }
+
   function validateProject(root){
     if(!root||typeof root!=="object"||Array.isArray(root))throw new Error("Project metadata must be an object.");
     if(!SCHEMAS.has(root.schema))throw new Error("Unsupported Map Reconstruction project schema: "+JSON.stringify(root.schema));
@@ -161,10 +186,15 @@
     if(typeof source.signal!=="string"||!source.signal)throw new Error("Invalid project source signal.");
     if(typeof source.sha256!=="string"||!/^[0-9a-f]{64}$/.test(source.sha256))throw new Error("Invalid project field source.sha256.");
     const method=registration.method;
-    if(!["dual_offset","dual_offset_phase_window"].includes(method))throw new Error("Unsupported Map Reconstruction registration method.");
+    if((root.schema===LINE_SCHEMA)!==(method==="continuous_line"))throw new Error("Version 4 projects require continuous line registration and vice versa.");
+    if(!["dual_offset","dual_offset_phase_window","continuous_line"].includes(method))throw new Error("Unsupported Map Reconstruction registration method.");
     if(root.schema==="map-reconstruction-project-v1"&&method!=="dual_offset")throw new Error("Version 1 projects must use Legacy Dual Offset.");
     const processing=processingFromProject(root.map_processing||root.processing);
     const preparation=preparationFromProject(root,source.signal);
+    if(method==="continuous_line"){
+      const reconstructionParams=continuousFromProject(geometry,registration);
+      return Object.freeze({schema:root.schema,source:Object.freeze({...source}),method,reconstructionParams,processing,preparation,flip_y:Boolean(display.flip_y),metadata:root});
+    }
     const rows=Number(geometry.rows),cols=Number(geometry.columns);
     if(!Number.isInteger(rows)||rows<0||!Number.isInteger(cols)||cols<0)throw new Error("Invalid project geometry dimensions.");
     if(Boolean(rows)!==Boolean(cols))throw new Error("Invalid project geometry: rows and columns must both be set or both be zero.");
@@ -277,17 +307,21 @@
     if(!rawBytes.length)throw new Error("Cannot export a project without raw source data.");
     const prep=api.preparation.normalizeConfig(options.preparation||{});
     const processing=api.processing.normalizeConfig(options.processing||{});
-    const params=options.reconstructionParams;
     const method=options.method;
+    const continuous=method==="continuous_line";
+    const params=continuous?api.continuous.normalizeParams(options.reconstructionParams):options.reconstructionParams;
     const nondefault=hasNondefaultPreparation(prep);
-    const schema=nondefault?"map-reconstruction-project-v3":(method==="dual_offset_phase_window"?"map-reconstruction-project-v2":"map-reconstruction-project-v1");
+    const schema=continuous?LINE_SCHEMA:nondefault?"map-reconstruction-project-v3":(method==="dual_offset_phase_window"?"map-reconstruction-project-v2":"map-reconstruction-project-v1");
     const hash=await sha256Hex(rawBytes);
-    const registration={
+    const registration=continuous?{
+      method,start_s:params.start_s,period_s:params.period_s,active_s:params.active_s,
+      drift_mode:params.drift_mode,offsets_s:Array.from(params.offsets_s)
+    }:{
       method,row_a_s:params.row_a_s,row_b_s:params.row_b_s,rows_apart:params.rows_apart,row_offset:params.row_offset,
       point_a_s:params.point_a_s,point_b_s:params.point_b_s,points_apart:params.points_apart
     };
     if(method==="dual_offset")registration.point_offset=params.point_offset;
-    else Object.assign(registration,{y_phase_fraction:params.y_phase_fraction,x_period_offset:params.x_period_offset,x_phase_fraction:params.x_phase_fraction,
+    else if(!continuous)Object.assign(registration,{y_phase_fraction:params.y_phase_fraction,x_period_offset:params.x_period_offset,x_phase_fraction:params.x_phase_fraction,
       window_mode:params.window_mode,window_fraction:params.window_fraction,window_duration_s:params.window_duration_s});
     const root={
       schema,application:{name:"Map Reconstruction",version:String(options.applicationVersion||"web-prototype")},
@@ -297,7 +331,8 @@
         aggregation:method==="dual_offset"?(params.use_median?"median":"mean"):params.aggregation},
       registration,processing:{...processing},display:{flip_y:Boolean(options.flipY)}
     };
-    if(nondefault){root.map_processing={...processing};root.preparation=preparationToProject(prep,options.signal);}
+    if(continuous)Object.assign(root.geometry,{width_mm:params.width_mm,height_mm:params.height_mm,axis_unit:params.axis_unit});
+    if(nondefault||continuous){root.map_processing={...processing};root.preparation=preparationToProject(prep,options.signal);}
     const json=textEncoder.encode(JSON.stringify(root,null,2));
     return Object.freeze({bytes:buildStoredZip([{name:PROJECT_JSON_PATH,data:json},{name:RAW_CSV_PATH,data:rawBytes}]),metadata:root});
   }

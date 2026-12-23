@@ -101,14 +101,61 @@
 
     <section class="stage" id="stage-3">
       <aside class="control-panel compact-panel">
-        <h2>Geometry</h2>
+        <div class="panel-inline-heading method-picker">
+          <h2>Scan mode</h2>
+          <select id="reconstruction-method" aria-label="Scan mode">
+            <option value="dual_offset_phase_window">Step · Phase Window</option>
+            <option value="continuous_line">Continuous line</option>
+          </select>
+        </div>
         <div class="two-column"><label class="field"><span>Rows</span><input id="map-rows" type="number" value="10" min="1" step="1"></label><label class="field"><span>Columns</span><input id="map-cols" type="number" value="10" min="1" step="1"></label></div>
-        <div class="two-column"><label class="field"><span>Pattern</span><select id="scan-pattern"><option value="same_direction">Same direction</option><option value="serpentine">Serpentine</option></select></label><label class="field"><span>First row</span><select id="first-row-direction"><option value="ltr">L → R</option><option value="rtl">R → L</option></select></label></div>
+        <div class="two-column"><label class="field" id="step-pattern"><span>Pattern</span><select id="scan-pattern"><option value="same_direction">Same direction</option><option value="serpentine">Serpentine</option></select></label><div id="line-pattern" class="field" hidden><span>Pattern</span><span class="line-pattern">Same direction</span></div><label class="field"><span>First row</span><select id="first-row-direction"><option value="ltr">L → R</option><option value="rtl">R → L</option></select></label></div>
+        <div class="three-column" id="line-geometry" hidden>
+          <label class="field"><span>Width / mm</span><input id="line-width" type="number" step="any" min="0" placeholder="Optional"></label>
+          <label class="field"><span>Height / mm</span><input id="line-height" type="number" step="any" min="0" placeholder="Optional"></label>
+          <label class="field"><span>Map axes</span><select id="line-axis"><option value="px">Pixels</option><option value="mm">mm</option><option value="µm">µm</option></select></label>
+        </div>
         <button id="recommend-registration-button" class="secondary-button compact-button recommend-button" type="button" title="Uses the prepared trace and current geometry to estimate Y/X periods and a stable sampling phase." aria-label="Recommend registration. Uses the prepared trace and current geometry to estimate Y/X periods and a stable sampling phase." disabled>Recommend registration</button>
         <div id="registration-recommendation" class="recommendation-note" hidden></div>
 
-        <div class="section-rule"></div><h2>Registration · Phase Window</h2>
-        <input id="reconstruction-method" type="hidden" value="dual_offset_phase_window">
+        <div class="section-rule"></div>
+        <div id="line-registration" hidden>
+          <div class="panel-inline-heading"><h2>Forward pass</h2>
+            <label class="check-field" title="Keep a known active time when recommending a new registration"><input type="checkbox" id="line-lock"> Hold duration</label>
+          </div>
+          <div class="two-column">
+            <label class="field"><span>First start / s</span><input id="line-start" type="number" step="any" placeholder="Start"></label>
+            <label class="field"><span>Line cycle / s</span><input id="line-period" type="number" step="any" min="0" placeholder="Start to start"></label>
+            <label class="field"><span>Active / s</span><input id="line-active" type="number" step="any" min="0" placeholder="Forward only"></label>
+            <label class="field"><span>Speed / mm·s⁻¹</span><input id="line-speed" type="number" step="any" min="0" placeholder="Set width first"></label>
+          </div>
+          <div class="line-note" id="line-times">Drag Start and End to keep only constant-speed motion.</div>
+          <div class="two-column">
+            <label class="field"><span>Aggregation</span><select id="line-aggregation"><option value="median">Median</option><option value="mean">Mean</option></select></label>
+            <label class="field"><span>Drift correction</span><select id="line-drift"><option value="fixed">Fixed</option><option value="adaptive">Adaptive</option><option value="manual">Manual</option></select></label>
+          </div>
+          <div class="line-inspector">
+            <div class="panel-inline-heading">
+              <h3>Inspect line</h3>
+              <button id="line-worst" class="text-button" type="button">Largest gap</button>
+              <button id="line-zoom" class="text-button" type="button">Zoom to line</button>
+            </div>
+            <div class="two-column">
+              <label class="field"><span>Line number</span><input id="line-index" type="number" step="1" min="1" value="1"></label>
+              <label class="field"><span>Offset / ms</span><input id="line-offset" type="number" step="any" value="0" disabled></label>
+            </div>
+            <div class="line-note" id="line-row-stats"></div>
+          </div>
+          <div id="line-qc" hidden>
+            <div id="line-metrics"></div>
+            <details id="line-advisor"><summary>Compare column counts</summary>
+              <table><thead><tr><th>Columns</th><th>Mean n</th><th>Empty</th><th>Single</th></tr></thead><tbody id="line-advice"></tbody></table>
+              <p class="line-note">Choose a column count to re-bin the same forward readings. Empty bins remain missing.</p>
+            </details>
+          </div>
+        </div>
+        <div id="step-registration">
+        <h2>Registration · Phase Window</h2>
 
         <div class="parameter-group">
           <h3>Y registration</h3>
@@ -127,9 +174,14 @@
           <div class="two-column"><label class="field"><span>Window</span><select id="window-mode"><option value="fraction">Fraction of point period</option><option value="fixed_duration">Fixed duration</option></select></label><label class="field"><span>Aggregation</span><select id="phase-aggregation"><option value="median">Median</option><option value="mean">Mean</option></select></label></div>
           <div class="two-column"><label class="field"><span>Fraction</span><input id="window-fraction" type="number" value="0.65" min="0" max="1" step="0.001"></label><label class="field"><span>Duration / s</span><input id="window-duration" type="number" value="0.1" min="0" step="any"></label></div>
         </div>
+        </div>
         <div class="inline-actions">
           <button id="save-project-button" class="secondary-button compact-button" disabled>Save .hmmap</button>
           <button id="export-raw-button" class="secondary-button compact-button" disabled>Export CSV</button>
+        </div>
+        <div id="line-exports" class="inline-actions" hidden>
+          <button class="secondary-button compact-button" id="line-export" type="button" disabled>Line timing CSV</button>
+          <button class="secondary-button compact-button" id="counts-export" type="button" disabled>Counts CSV</button>
         </div>
         <div id="reconstruction-summary" class="summary empty">No reconstruction yet.</div>
       </aside>
@@ -142,9 +194,15 @@
             <div class="axis-grid"><label>X min<input id="registration-x-min" type="number" step="any"></label><label>X max<input id="registration-x-max" type="number" step="any"></label><label>Y min<input id="registration-y-min" type="number" step="any"></label><label>Y max<input id="registration-y-max" type="number" step="any"></label></div>
             <button id="registration-apply-axes" type="button">Apply axes</button>
           </div></details>
-          <span class="toolbar-hint">Drag YA/YB/XA/XB · wheel zoom · drag empty area pan</span>
+          <span id="registration-hint" class="toolbar-hint">Drag YA/YB/XA/XB · wheel zoom · drag empty area pan</span>
         </div>
-        <div class="legend marker-legend"><button id="legend-row-a" class="legend-toggle" type="button" aria-pressed="true"><i style="--legend:#2563eb"></i>YA</button><button id="legend-row-b" class="legend-toggle" type="button" aria-pressed="true"><i style="--legend:#7c3aed"></i>YB</button><button id="legend-point-a" class="legend-toggle" type="button" aria-pressed="true"><i style="--legend:#059669"></i>XA</button><button id="legend-point-b" class="legend-toggle" type="button" aria-pressed="true"><i style="--legend:#dc2626"></i>XB</button></div>
+        <div class="legend marker-legend" id="line-legend" hidden>
+          <span><i style="--legend:#10b981"></i>Forward</span>
+          <span><i style="--legend:#64748b"></i>Flyback / idle</span>
+          <span><i style="--legend:#ea580c"></i>Missing bins</span>
+          <span id="line-selection"></span>
+        </div>
+        <div class="legend marker-legend" id="step-legend"><button id="legend-row-a" class="legend-toggle" type="button" aria-pressed="true"><i style="--legend:#2563eb"></i>YA</button><button id="legend-row-b" class="legend-toggle" type="button" aria-pressed="true"><i style="--legend:#7c3aed"></i>YB</button><button id="legend-point-a" class="legend-toggle" type="button" aria-pressed="true"><i style="--legend:#059669"></i>XA</button><button id="legend-point-b" class="legend-toggle" type="button" aria-pressed="true"><i style="--legend:#dc2626"></i>XB</button></div>
         <div class="plot-card registration-trace-card"><canvas id="registration-trace-canvas" aria-label="Registration trace"></canvas><div id="registration-trace-empty" class="empty-overlay">Prepare a signal first.</div></div>
         <div class="map-view-toolbar"><button id="reset-reconstruction-maps" type="button">Reset map view</button><div class="map-render-toggle" role="group" aria-label="Map rendering"><span>View</span><button id="reconstruction-view-pixel" class="active" type="button" aria-pressed="true">Pixel</button><button id="reconstruction-view-smooth" type="button" aria-pressed="false">Smooth</button></div><span class="map-nav-hint">Wheel zoom · drag pan · double-click reset</span></div>
         <div class="map-grid">
@@ -208,6 +266,6 @@
   </main>
 
   <script src="src/shared.js"></script><script src="src/display_units.js"></script><script src="src/csv.js"></script><script src="src/importing.js"></script><script src="src/preparation.js"></script>
-  <script src="src/reconstruction.js"></script><script src="src/processing.js"></script><script src="src/project.js"></script><script src="src/plotting.js"></script><script src="src/interactive_plot.js"></script><script src="src/registration.js"></script><script src="src/exporting.js"></script><script src="src/app.js"></script>
+  <script src="src/reconstruction.js"></script><script src="src/continuous.js"></script><script src="src/processing.js"></script><script src="src/project.js"></script><script src="src/plotting.js"></script><script src="src/interactive_plot.js"></script><script src="src/registration.js"></script><script src="src/line_registration.js"></script><script src="src/line_controls.js"></script><script src="src/exporting.js"></script><script src="src/app.js"></script>
 </body>
 </html>
