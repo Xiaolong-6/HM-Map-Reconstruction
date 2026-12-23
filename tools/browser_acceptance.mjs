@@ -198,6 +198,13 @@ await waitFor(
 );
 
 await waitFor('document.getElementById("welcome-data").clientWidth>0 && !document.getElementById("open-data-button").clientWidth', "one set of welcome actions");
+const repositoryLink = await evaluate(`(() => {
+  const link = document.querySelector("a#app-version");
+  return link?.offsetWidth > 0 && link.textContent.startsWith("v") &&
+    link.href === "https://github.com/Xiaolong-6/HM-Map-Reconstruction" &&
+    link.target === "_blank" && link.relList.contains("noopener") && link.relList.contains("noreferrer");
+})()`);
+if (!repositoryLink) throw new Error("The welcome version must link to the repository in a separate tab.");
 await screenshot("00-welcome");
 const pickerButtonContract = await evaluate(`(() => {
   const input=document.getElementById("csv-file");
